@@ -33,7 +33,6 @@ function errorText(result: Outcome): string {
 interface Seat {
   socketId: string;
   playerId: string;
-  token: string;
 }
 
 function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "meadow") {
@@ -51,12 +50,12 @@ function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "mead
   const seats: Seat[] = [];
   nicknames.forEach((nickname, i) => {
     const socketId = `s${i}`;
-    const joined = must(room.join(socketId, { nickname }));
+    const joined = must(room.join(socketId, { playerId: "acc-" + socketId, nickname: nickname }));
     if (i === 0) {
       must(room.authenticateAdmin(socketId, PASSWORD, "test-ip"));
       must(room.updateConfig(socketId, { mode, mapId }));
     }
-    seats.push({ socketId, playerId: joined.playerId, token: joined.sessionToken });
+    seats.push({ socketId, playerId: joined.playerId });
   });
   for (const seat of seats) must(room.setReady(seat.socketId, true));
   must(room.startMatch("s0"));
@@ -127,7 +126,7 @@ describe("disparo: ciclo AIMING -> RESOLVING -> próximo turno", () => {
     assert.match(errorText(match.passTurn(ana)), /Aguarde/);
     assert.match(errorText(match.fire(ana, { power: 50 })), /Aguarde/);
 
-    const resolveAt = shot.flightDurationMs + EXPLOSION_SETTLE_MS;
+    const resolveAt = shot.totalDurationMs + EXPLOSION_SETTLE_MS;
     clock.advance(resolveAt - 1);
     assert.equal(stateOf(match).turnPhase, "RESOLVING");
     clock.advance(1);
@@ -147,7 +146,7 @@ describe("disparo: ciclo AIMING -> RESOLVING -> próximo turno", () => {
     const { match, events } = setup(["Ana", "Beto"]);
     const ana = stateOf(match).activePlayerId!;
     must(match.fire(ana, { power: 1, angle: -20 }));
-    const shot = shotsOf(events)[0];
+    const shot = shotsOf(events)[0].projectiles[0];
     assert.notEqual(shot.impact.type, "OUT_OF_BOUNDS");
     assert.ok(shot.crater);
     assert.equal(shot.crater.radius, 56);

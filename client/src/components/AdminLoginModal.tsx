@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Button } from "./ui";
+import { GameButton, GoldFrame, Plaque } from "./gameTheme";
 
 interface Props {
   /** Retorna o erro (ou null se a senha foi aceita). */
@@ -26,28 +26,30 @@ export default function AdminLoginModal({ onSubmit, onClose }: Props) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true">
-      <form onSubmit={handleSubmit} className="w-full max-w-sm rounded-xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
-        <h2 className="text-lg font-semibold">Modo Admin</h2>
-        <p className="mt-1 text-sm text-slate-400">Digite a senha de administrador.</p>
-        <input
-          type="password"
-          autoFocus
-          autoComplete="off"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          className="mt-4 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 outline-none focus:border-amber-500"
-        />
-        {error && <p className="mt-2 text-sm text-rose-300">{error}</p>}
-        <div className="mt-6 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button type="submit" disabled={busy || password.length === 0}>
-            {busy ? "Verificando..." : "Entrar"}
-          </Button>
-        </div>
-      </form>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4" role="dialog" aria-modal="true">
+      <GoldFrame className="w-full max-w-sm">
+        <form onSubmit={handleSubmit} className="parchment flex flex-col gap-4 p-6">
+          <Plaque className="self-start">👑 Modo Admin</Plaque>
+          <p className="text-sm font-semibold text-[#5b3a1f]">Digite a senha do administrador.</p>
+          <input
+            type="password"
+            autoFocus
+            autoComplete="off"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="rounded-lg border-2 border-[#8a5a2b] bg-[#fffaf0] px-3 py-2 font-semibold text-[#3b2314] outline-none focus:border-amber-500"
+          />
+          {error && <p className="text-sm font-bold text-rose-700">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <GameButton tone="royal" onClick={onClose}>
+              Cancelar
+            </GameButton>
+            <GameButton type="submit" tone="gold" disabled={busy || password.length === 0}>
+              {busy ? "Verificando..." : "Entrar"}
+            </GameButton>
+          </div>
+        </form>
+      </GoldFrame>
     </div>
   );
 }

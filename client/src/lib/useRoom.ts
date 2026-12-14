@@ -8,7 +8,7 @@ import {
   type TeamColor,
 } from "@ddtank/shared";
 import { socket } from "./socket";
-import { clearSession, loadSession, saveSession } from "./session";
+import { setInRoom, wasInRoom } from "./session";
 
 /** Envia um evento com ack e espera a resposta. */
 function request<T extends AckResponse>(send: (ack: (res: T) => void) => void): Promise<T> {
@@ -19,7 +19,7 @@ function request<T extends AckResponse>(send: (ack: (res: T) => void) => void): 
  * Estado da sala no cliente: conexão, sessão, estado público e ações.
  * O servidor é a fonte de verdade; o cliente só reflete o que recebe.
  */
-export function useRoom() {
+export function useRoom(authToken: string | null) {
   const [connected, setConnected] = useState(socket.connected);
   const [socketId, setSocketId] = useState<string | undefined>(socket.id);
   const [room, setRoom] = useState<RoomState | null>(null);
@@ -42,25 +42,18 @@ export function useRoom() {
     flashTimer.current = window.setTimeout(() => setFlash(null), 4000);
   }, []);
 
-  /** Reentra na sala com a sessão guardada (após conectar ou reconectar). */
+  /** Reentra na sala após conectar ou reconectar (F5), se esta aba estava na sala. */
   const restore = useCallback(async () => {
-    const stored = loadSession();
-    if (!stored || restoringRef.current) return;
+    if (!authToken || !wasInRoom() || restoringRef.current) return;
 
     restoringRef.current = true;
     setRestoring(true);
     try {
-      const res = await request<JoinAckResponse>((ack) =>
-        socket.emit(
-          SOCKET_EVENTS.LOBBY_JOIN,
-          { nickname: stored.nickname, playerId: stored.playerId, sessionToken: stored.sessionToken },
-          ack,
-        ),
-      );
+      const res = await request<JoinAckResponse>((ack) => socket.emit(SOCKET_EVENTS.LOBBY_JOIN, { authToken }, ack));
       if (res.ok && res.playerId) {
         setMyId(res.playerId);
       } else {
-        clearSession();
+        setInRoom(false);
         setMyId(null);
         setNotice(res.error ?? "Não foi possível restaurar a sessão.");
       }
@@ -68,7 +61,7 @@ export function useRoom() {
       restoringRef.current = false;
       setRestoring(false);
     }
-  }, [setMyId]);
+  }, [authToken, setMyId]);
 
   useEffect(() => {
     const onConnect = () => {
@@ -82,15 +75,15 @@ export function useRoom() {
     };
     const onState = (state: RoomState) => {
       setRoom(state);
-      // Se eu não estou mais na sala (ex.: expirou a reconexão), limpo a sessão local.
+      // Se eu não estou mais na sala (ex.: expirou a reconexão), esta aba deixa de estar nela.
       const id = myIdRef.current;
       if (id && !state.players.some((p) => p.id === id)) {
-        clearSession();
+        setInRoom(false);
         setMyId(null);
       }
     };
     const onKicked = ({ reason }: { reason: string }) => {
-      clearSession();
+      setInRoom(false);
       setMyId(null);
       setNotice(reason);
     };
@@ -115,23 +108,16 @@ export function useRoom() {
   // Ações
   // -------------------------------------------------------------------------
 
-  /** Entrar na sala. Retorna a mensagem de erro, ou null em caso de sucesso. */
-  const join = useCallback(
-    async (nickname: string): Promise<string | null> => {
-      const trimmed = nickname.trim();
-      const res = await request<JoinAckResponse>((ack) =>
-        socket.emit(SOCKET_EVENTS.LOBBY_JOIN, { nickname: trimmed }, ack),
-      );
-      if (!res.ok || !res.playerId || !res.sessionToken) {
-        return res.error ?? "Não foi possível entrar na sala.";
-      }
-      saveSession({ playerId: res.playerId, sessionToken: res.sessionToken, nickname: trimmed });
-      setNotice(null);
-      setMyId(res.playerId);
-      return null;
-    },
-    [setMyId],
-  );
+  /** Entrar na sala com a conta desta aba. Retorna a mensagem de erro, ou null em caso de sucesso. */
+  const join = useCallback(async (): Promise<string | null> => {
+    if (!authToken) return "Entre na sua conta para jogar.";
+    const res = await request<JoinAckResponse>((ack) => socket.emit(SOCKET_EVENTS.LOBBY_JOIN, { authToken }, ack));
+    if (!res.ok || !res.playerId) return res.error ?? "Não foi possível entrar na sala.";
+    setInRoom(true);
+    setNotice(null);
+    setMyId(res.playerId);
+    return null;
+  }, [authToken, setMyId]);
 
   /** Ação genérica: mostra o erro do servidor como aviso temporário. */
   const act = useCallback(
@@ -147,7 +133,7 @@ export function useRoom() {
 
   const leave = useCallback(async () => {
     await request<AckResponse>((ack) => socket.emit(SOCKET_EVENTS.LOBBY_LEAVE, ack));
-    clearSession();
+    setInRoom(false);
     setMyId(null);
   }, [setMyId]);
 
@@ -194,6 +180,9 @@ export function useRoom() {
     [act],
   );
 
+  /** Revanche: nova partida com os mesmos jogadores, direto do placar final. */
+  const rematch = useCallback(() => act((ack) => socket.emit(SOCKET_EVENTS.ADMIN_REMATCH, ack)), [act]);
+
   const me = room?.players.find((p) => p.id === myId) ?? null;
 
   return {
@@ -215,5 +204,6 @@ export function useRoom() {
     kickPlayer,
     startMatch,
     returnToLobby,
+    rematch,
   };
 }

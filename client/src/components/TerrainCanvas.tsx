@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { WORLD_HEIGHT, WORLD_WIDTH, type MatchState } from "@ddtank/shared";
+import { preloadPixelAssets, usePixelAssets } from "../lib/pixelAssets";
 import { renderArena } from "../lib/arenaRenderer";
 import type { ShotDirector } from "../lib/shotDirector";
 import type { TerrainLayer } from "../lib/terrainLayer";
@@ -17,11 +18,17 @@ interface Props {
 /** Canvas 16:9 da arena, redesenhado a cada quadro para animar o marcador do turno e os tiros. */
 export default function TerrainCanvas({ state, layer, localPlayerId, clockOffset, effects }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Assets pixel carregam uma vez; o laço de desenho lê a versão mais recente a cada quadro.
+  const assets = usePixelAssets();
   // Última versão recebida. O laço de animação lê daqui sem reiniciar a cada atualização.
-  const frame = useRef({ state, layer, localPlayerId, clockOffset, effects });
+  const frame = useRef({ state, layer, localPlayerId, clockOffset, effects, assets });
 
   useEffect(() => {
-    frame.current = { state, layer, localPlayerId, clockOffset, effects };
+    preloadPixelAssets();
+  }, []);
+
+  useEffect(() => {
+    frame.current = { state, layer, localPlayerId, clockOffset, effects, assets };
   });
 
   useEffect(() => {
@@ -33,7 +40,7 @@ export default function TerrainCanvas({ state, layer, localPlayerId, clockOffset
       const f = frame.current;
       // frame() pode aplicar um impacto (setState), por isso roda antes de desenhar.
       const fx = f.effects.frame(performance.now());
-      renderArena(ctx, f.state, f.layer, f.localPlayerId, Date.now() + f.clockOffset, fx);
+      renderArena(ctx, f.state, f.layer, f.localPlayerId, Date.now() + f.clockOffset, fx, f.assets);
       raf = window.requestAnimationFrame(draw);
     };
     raf = window.requestAnimationFrame(draw);
@@ -45,8 +52,7 @@ export default function TerrainCanvas({ state, layer, localPlayerId, clockOffset
       ref={canvasRef}
       width={WORLD_WIDTH}
       height={WORLD_HEIGHT}
-      className="block rounded-lg border border-slate-800 bg-slate-950"
-      style={{ width: "min(100%, calc((100vh - 330px) * 16 / 9))", height: "auto", aspectRatio: "16 / 9" }}
+      className="pixel-canvas block h-full w-full bg-slate-950"
     />
   );
 }

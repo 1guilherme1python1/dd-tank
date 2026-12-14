@@ -1,39 +1,54 @@
 import {
   BLAST_RADIUS,
-  EXPLOSION_SETTLE_MS,
-  MAX_POWER,
-  MIN_POWER,
   CRATER_DEFAULT_RADIUS,
   CRATER_MAX_RADIUS,
   CRATER_MIN_RADIUS,
+  DAMAGE_BOOST_MULTIPLIER,
   DEFAULT_AIM_ANGLE,
   DEFAULT_MAX_HP,
-  MAX_AIM_ANGLE,
+  EXPLOSION_SETTLE_MS,
+  HEAL_AMOUNT,
   MAX_MOVE_ENERGY,
-  MIN_AIM_ANGLE,
+  MAX_POWER,
+  MIN_POWER,
   MOVE_ENERGY_COST,
   MOVE_MIN_INTERVAL_MS,
+  MULTI_SHOT_COUNT,
+  MULTI_SHOT_DELAY_MS,
   TURN_DISCONNECT_TIMEOUT_MS,
   WIND_MAX,
   WORLD_HEIGHT,
   WORLD_WIDTH,
-  carveCrater,
-  generateTerrainMask,
-  settlePlayerY,
-  stepPlayerHorizontal,
   calculateBlastDamages,
-  clampAimAngle,
+  carveCrater,
+  computeTerrainSlopeDeg,
+  createItemCharges,
+  findTeleportSpot,
+  generateTerrainMask,
+  clampAimToBounds,
+  getAimAngleBounds,
+  isItemId,
+  isModifierItem,
+  scaleDamage,
+  settlePlayerY,
   simulateShot,
-  type MatchShotFiredPayload,
-  type ShotDamageEntry,
+  stepPlayerHorizontal,
+  toggleArmedItem,
   type Crater,
   type Facing,
   type GameMode,
   type MapId,
   type MatchPlayerState,
+  type MatchPlayerStats,
+  type MatchShotFiredPayload,
   type MatchState,
   type MatchWinner,
+  type PlayerHealedPayload,
+  type ProjectileKind,
+  type ResolvedProjectile,
   type RoomState,
+  type ShotDamageEntry,
+  type TeamColor,
   type TurnPhase,
 } from "@ddtank/shared";
 import type { Outcome } from "../room/RoomManager.js";
@@ -59,8 +74,15 @@ export type MatchEvent =
   | { type: "state" }
   | { type: "turnChanged" }
   | { type: "playerUpdated"; player: MatchPlayerState }
+  | { type: "playerHealed"; payload: PlayerHealedPayload }
   | { type: "crater"; crater: Crater; players: MatchPlayerState[] }
-  | { type: "ended"; winner: MatchWinner; players: MatchPlayerState[] }
+  | {
+      type: "ended";
+      winner: MatchWinner;
+      players: MatchPlayerState[];
+      stats: MatchPlayerStats[];
+      mvpPlayerId: string | null;
+    }
   | { type: "shotFired"; payload: MatchShotFiredPayload };
 
 export type MatchListener = (event: MatchEvent) => void;
@@ -91,6 +113,37 @@ export function resolveWinner(players: readonly MatchPlayerState[], mode: GameMo
   return { type: "PLAYER", playerId: winner.playerId, nickname: winner.nickname };
 }
 
+/**
+ * MVP: maior dano causado; empate vai para quem fez mais abates e, depois, para quem sobreviveu.
+ * Retorna null só se não há ninguém no placar.
+ */
+export function pickMvp(stats: readonly MatchPlayerStats[]): string | null {
+  let best: MatchPlayerStats | null = null;
+  for (const s of stats) {
+    if (
+      best === null ||
+      s.damageDealt > best.damageDealt ||
+      (s.damageDealt === best.damageDealt &&
+        (s.kills > best.kills || (s.kills === best.kills && s.survived && !best.survived)))
+    ) {
+      best = s;
+    }
+  }
+  return best?.playerId ?? null;
+}
+
+/** Contadores internos de um jogador; o estado público sai daqui com `survived` calculado. */
+interface RawStats {
+  playerId: string;
+  nickname: string;
+  team: TeamColor | null;
+  damageDealt: number;
+  kills: number;
+  shotsFired: number;
+  shotsHit: number;
+  itemsUsed: number;
+}
+
 interface ActiveMatch {
   mapId: MapId;
   mode: GameMode;
@@ -98,6 +151,7 @@ interface ActiveMatch {
   mask: Uint8Array;
   craters: Crater[];
   players: MatchPlayerState[];
+  stats: Map<string, RawStats>;
   turnSeconds: number;
   windEnabled: boolean;
   turnNumber: number;
@@ -114,6 +168,12 @@ interface ActiveMatch {
   resolveTimer: unknown | null;
   lastMoveAt: Map<string, number>;
   friendlyFire: boolean;
+}
+
+/** Resultado de um projétil: o registro público e se acertou algum inimigo. */
+interface ProjectileResult {
+  projectile: ResolvedProjectile;
+  hitEnemy: boolean;
 }
 
 /**
@@ -150,6 +210,7 @@ export class MatchManager {
   getState(): MatchState | null {
     const a = this.active;
     if (!a) return null;
+    const stats = this.statsList();
     return {
       mapId: a.mapId,
       worldWidth: WORLD_WIDTH,
@@ -164,6 +225,8 @@ export class MatchManager {
       serverTime: this.clock.now(),
       wind: a.wind,
       winner: a.winner ? { ...a.winner } : null,
+      stats,
+      mvpPlayerId: pickMvp(stats),
     };
   }
 
@@ -177,6 +240,7 @@ export class MatchManager {
     const players: MatchPlayerState[] = room.players.map((p) => {
       const spawn = spawnById.get(p.id);
       if (!spawn) throw new Error(`Spawn não definido para ${p.nickname}.`);
+      const slopeAngle = computeTerrainSlopeDeg(mask, spawn.x, spawn.y);
       return {
         playerId: p.id,
         nickname: p.nickname,
@@ -185,15 +249,35 @@ export class MatchManager {
         x: spawn.x,
         y: spawn.y,
         facing: spawn.facing,
-        aimAngle: DEFAULT_AIM_ANGLE,
+        aimAngle: clampAimToBounds(DEFAULT_AIM_ANGLE, getAimAngleBounds(spawn.facing, slopeAngle)),
+        slopeAngle,
         hp: DEFAULT_MAX_HP,
         maxHp: DEFAULT_MAX_HP,
         alive: true,
         color: spawn.color,
         moveEnergy: MAX_MOVE_ENERGY,
         maxMoveEnergy: MAX_MOVE_ENERGY,
+        items: createItemCharges(),
+        armedItems: [],
+        healedThisTurn: false,
       };
     });
+
+    const stats = new Map<string, RawStats>(
+      room.players.map((p) => [
+        p.id,
+        {
+          playerId: p.id,
+          nickname: p.nickname,
+          team: p.team,
+          damageDealt: 0,
+          kills: 0,
+          shotsFired: 0,
+          shotsHit: 0,
+          itemsUsed: 0,
+        },
+      ]),
+    );
 
     this.active = {
       mapId: room.config.mapId,
@@ -201,6 +285,7 @@ export class MatchManager {
       mask,
       craters: [],
       players,
+      stats,
       turnSeconds: room.config.turnTimeSeconds,
       windEnabled: room.config.windEnabled,
       turnNumber: 0,
@@ -276,7 +361,7 @@ export class MatchManager {
     this.checkWinner();
   }
 
-  /** Limpa a partida atual e cancela o timer de turno. */
+  /** Limpa a partida atual e cancela os timers de turno e de resolução. */
   reset(): void {
     this.clearTurnTimer();
     this.clearResolveTimer();
@@ -313,6 +398,7 @@ export class MatchManager {
         player.hp = 0;
       } else {
         player.y = settledY;
+        this.refreshTerrain(player, a.mask);
       }
     }
 
@@ -322,8 +408,8 @@ export class MatchManager {
   }
 
   /**
-   * Dispara o tiro do jogador da vez: simula, aplica cratera e dano, assenta quem ficou sem chão
-   * e agenda o fim da fase RESOLVING. Publica `shotFired` com o resultado completo.
+   * Dispara o tiro do jogador da vez. Consome os modificadores armados e resolve 1 ou 2 projéteis
+   * (ou o avião de teleporte). Depois publica `shotFired` e agenda o fim da fase RESOLVING.
    */
   fire(playerId: unknown, payload: unknown): Outcome {
     const blocked = this.requireTurn(playerId);
@@ -336,12 +422,79 @@ export class MatchManager {
 
     const shooter = this.playerById(a.activePlayerId)!;
     if (!shooter.alive) return fail("Seu personagem não está mais na arena.");
-    if (isFiniteNumber(data.angle)) shooter.aimAngle = clampAimAngle(data.angle);
+    if (isFiniteNumber(data.angle)) {
+      shooter.aimAngle = clampAimToBounds(data.angle, getAimAngleBounds(shooter.facing, shooter.slopeAngle));
+    }
 
     // Entra em RESOLVING: nenhuma ação de turno é aceita até o timer de resolução.
     a.turnPhase = "RESOLVING";
     this.clearTurnTimer();
 
+    // Modificadores: cada um armado gasta 1 carga e vale para este disparo.
+    const usedItems = [...shooter.armedItems];
+    for (const id of usedItems) {
+      if (isModifierItem(id)) shooter.items[id] = Math.max(0, shooter.items[id] - 1);
+    }
+    shooter.armedItems = [];
+    const stat = a.stats.get(shooter.playerId)!;
+    stat.itemsUsed += usedItems.length;
+
+    const teleport = usedItems.includes("teleport");
+    const kind: ProjectileKind = teleport ? "teleport" : usedItems.includes("damage_boost") ? "boosted" : "standard";
+    const multiplier = kind === "boosted" ? DAMAGE_BOOST_MULTIPLIER : 1;
+    const count = !teleport && usedItems.includes("double_shot") ? MULTI_SHOT_COUNT : 1;
+
+    if (!teleport) stat.shotsFired += 1;
+    const projectiles: ResolvedProjectile[] = [];
+    let hitEnemy = false;
+    for (let index = 0; index < count && shooter.alive; index++) {
+      const result = this.resolveProjectile(a, shooter, {
+        index,
+        launchDelayMs: index * MULTI_SHOT_DELAY_MS,
+        kind,
+        power,
+        multiplier,
+      });
+      projectiles.push(result.projectile);
+      hitEnemy ||= result.hitEnemy;
+    }
+    if (!teleport && hitEnemy) stat.shotsHit += 1;
+
+    const totalDurationMs = Math.max(...projectiles.map((p) => p.launchDelayMs + p.flightDurationMs));
+    this.emit({
+      type: "shotFired",
+      payload: {
+        shooterId: shooter.playerId,
+        facing: shooter.facing,
+        angle: shooter.aimAngle,
+        power,
+        wind: a.wind,
+        usedItems,
+        projectiles,
+        totalDurationMs,
+        playersFinal: this.copyPlayers(),
+      },
+    });
+
+    this.clearResolveTimer();
+    a.resolveTimer = this.clock.setTimeout(() => {
+      if (this.active !== a) return;
+      a.resolveTimer = null;
+      this.resolveShot();
+    }, totalDurationMs + EXPLOSION_SETTLE_MS);
+    return { ok: true };
+  }
+
+  /**
+   * Resolve um projétil: simula sobre o terreno e o estado atuais, aplica cratera e dano
+   * (ou só teleporta), assenta quem ficou sem chão e atualiza as estatísticas do atirador.
+   */
+  private resolveProjectile(
+    a: ActiveMatch,
+    shooter: MatchPlayerState,
+    options: { index: number; launchDelayMs: number; kind: ProjectileKind; power: number; multiplier: number },
+  ): ProjectileResult {
+    const { index, launchDelayMs, kind, power, multiplier } = options;
     const sim = simulateShot({
       mask: a.mask,
       shooter: { playerId: shooter.playerId, x: shooter.x, y: shooter.y, facing: shooter.facing },
@@ -362,7 +515,19 @@ export class MatchManager {
     };
 
     let crater: Crater | null = null;
-    if (sim.impact.type !== "OUT_OF_BOUNDS") {
+    let teleportedTo: { x: number; y: number } | null = null;
+
+    if (kind === "teleport") {
+      // Avião: sem dano e sem cratera. Pousa no ponto de impacto, se houver espaço livre.
+      if (sim.impact.type !== "OUT_OF_BOUNDS") {
+        const spot = findTeleportSpot(a.mask, sim.impact);
+        if (spot) {
+          shooter.x = spot.x;
+          shooter.y = spot.y;
+          teleportedTo = spot;
+        }
+      }
+    } else if (sim.impact.type !== "OUT_OF_BOUNDS") {
       crater = { x: sim.impact.x, y: sim.impact.y, radius: BLAST_RADIUS };
       carveCrater(a.mask, crater);
       a.craters.push(crater);
@@ -377,13 +542,14 @@ export class MatchManager {
       for (const hit of hits) {
         const target = this.playerById(hit.playerId);
         if (!target) continue;
-        target.hp = Math.max(0, target.hp - hit.amount);
+        const amount = scaleDamage(hit.amount, multiplier);
+        target.hp = Math.max(0, target.hp - amount);
         if (target.hp === 0) target.alive = false;
-        entryFor(hit.playerId).amount += hit.amount;
+        entryFor(hit.playerId).amount += amount;
       }
     }
 
-    // Quem ficou sem chão (cratera ou ponta de terreno) cai no abismo.
+    // Quem ficou sem chão (cratera, ponta de terreno ou teleporte) cai no abismo.
     for (const p of a.players) {
       if (!p.alive) continue;
       const settledY = settlePlayerY(a.mask, p.x, p.y);
@@ -393,6 +559,7 @@ export class MatchManager {
         entryFor(p.playerId).fellOut = true;
       } else {
         p.y = settledY;
+        this.refreshTerrain(p, a.mask);
       }
     }
 
@@ -403,29 +570,74 @@ export class MatchManager {
       entry.killed = !target.alive;
     }
 
-    this.emit({
-      type: "shotFired",
-      payload: {
-        shooterId: shooter.playerId,
-        facing: shooter.facing,
-        angle: shooter.aimAngle,
-        power,
-        wind: a.wind,
+    // Estatísticas: só inimigos contam; auto-dano e dano em aliado ficam de fora.
+    let hitEnemy = false;
+    for (const entry of entries.values()) {
+      const target = this.playerById(entry.playerId);
+      if (!target || !this.isEnemy(shooter, target, a.mode)) continue;
+      const stat = a.stats.get(shooter.playerId)!;
+      stat.damageDealt += entry.amount;
+      if (entry.killed) stat.kills += 1;
+      if (entry.amount > 0 || entry.killed) hitEnemy = true;
+    }
+
+    return {
+      projectile: {
+        index,
+        launchDelayMs,
+        kind,
         trajectory: sim.trajectory,
         flightDurationMs: Math.round(sim.flightSeconds * 1000),
         impact: sim.impact,
-        crater: crater ? { ...crater } : null,
+        crater,
         damages: [...entries.values()],
+        teleportedTo,
         playersAfter: this.copyPlayers(),
       },
-    });
+      hitEnemy,
+    };
+  }
 
-    this.clearResolveTimer();
-    a.resolveTimer = this.clock.setTimeout(() => {
-      if (this.active !== a) return;
-      a.resolveTimer = null;
-      this.resolveShot();
-    }, Math.round(sim.flightSeconds * 1000) + EXPLOSION_SETTLE_MS);
+  /**
+   * Usa o Kit Médico ou arma/desarma um modificador do jogador da vez.
+   * Heal: cura na hora, sem encerrar o turno. Os outros: só marcam o próximo tiro.
+   */
+  toggleOrUseItem(playerId: unknown, itemId: unknown): Outcome {
+    const blocked = this.requireTurn(playerId);
+    if (blocked) return fail(blocked);
+    const a = this.active!;
+    if (!isItemId(itemId)) return fail("Item inválido.");
+
+    const player = this.playerById(a.activePlayerId)!;
+    if (!player.alive) return fail("Seu personagem não está mais na arena.");
+    if (player.items[itemId] <= 0) return fail("Você não tem mais cargas deste item.");
+
+    if (itemId === "heal") {
+      if (player.healedThisTurn) return fail("Você já usou o Kit Médico neste turno.");
+      if (player.hp >= player.maxHp) return fail("Seu HP já está cheio.");
+
+      const before = player.hp;
+      player.hp = Math.min(player.maxHp, player.hp + HEAL_AMOUNT);
+      player.items.heal -= 1;
+      player.healedThisTurn = true;
+      a.stats.get(player.playerId)!.itemsUsed += 1;
+
+      this.emit({
+        type: "playerHealed",
+        payload: {
+          playerId: player.playerId,
+          amount: player.hp - before,
+          newHp: player.hp,
+          player: { ...player },
+        },
+      });
+      return { ok: true };
+    }
+
+    // Modificador: armar (ou desarmar, sem gastar carga) respeitando a exclusividade do Avião.
+    if (!isModifierItem(itemId)) return fail("Item inválido.");
+    player.armedItems = toggleArmedItem(player.armedItems, itemId);
+    this.emit({ type: "playerUpdated", player: { ...player } });
     return { ok: true };
   }
 
@@ -471,20 +683,21 @@ export class MatchManager {
       player.alive = false;
       player.hp = 0;
     }
+    if (player.alive) this.refreshTerrain(player, a.mask);
 
     this.emit({ type: "playerUpdated", player: { ...player } });
     this.afterDeaths();
     return { ok: true };
   }
 
-  /** Ajusta a mira do jogador da vez (clamp entre MIN_AIM_ANGLE e MAX_AIM_ANGLE). */
+  /** Ajusta a mira do jogador da vez, dentro do cone permitido pelo terreno (getAimAngleBounds). */
   aim(playerId: unknown, angle: unknown): Outcome {
     const blocked = this.requireTurn(playerId);
     if (blocked) return fail(blocked);
     if (!isFiniteNumber(angle)) return fail("Ângulo inválido.");
 
     const player = this.playerById(this.active!.activePlayerId)!;
-    player.aimAngle = Math.min(MAX_AIM_ANGLE, Math.max(MIN_AIM_ANGLE, angle));
+    player.aimAngle = clampAimToBounds(angle, getAimAngleBounds(player.facing, player.slopeAngle));
     this.emit({ type: "playerUpdated", player: { ...player } });
     return { ok: true };
   }
@@ -501,7 +714,10 @@ export class MatchManager {
   // Turnos
   // -------------------------------------------------------------------------
 
-  /** Passa para o próximo jogador vivo da ordem. Sorteia o vento e recarrega a energia dele. */
+  /**
+   * Passa para o próximo jogador vivo da ordem. Sorteia o vento e recarrega a energia dele.
+   * Modificadores armados e o Kit Médico do turno anterior expiram sem gastar carga.
+   */
   private advanceTurn(publish: boolean): void {
     const a = this.active;
     if (!a || a.winner) return;
@@ -520,13 +736,22 @@ export class MatchManager {
       return;
     }
 
+    const previous = this.playerById(a.activePlayerId);
+    if (previous) {
+      previous.armedItems = [];
+      previous.healedThisTurn = false;
+    }
+
     a.turnIndex = next;
     a.activePlayerId = a.turnOrder[next];
     a.turnNumber += 1;
     a.turnPhase = "AIMING";
     a.turnEndsAt = this.clock.now() + a.turnSeconds * 1000;
     a.wind = a.windEnabled ? Math.floor(this.random() * (2 * WIND_MAX + 1)) - WIND_MAX : 0;
-    this.playerById(a.activePlayerId)!.moveEnergy = MAX_MOVE_ENERGY;
+    const current = this.playerById(a.activePlayerId)!;
+    current.moveEnergy = MAX_MOVE_ENERGY;
+    current.armedItems = [];
+    current.healedThisTurn = false;
     this.scheduleTurnTimer();
     if (publish) this.emit({ type: "turnChanged" });
   }
@@ -580,7 +805,7 @@ export class MatchManager {
     return ids;
   }
 
-  /** Verifica a vitória; se acabou, publica `ended` e cancela o timer. */
+  /** Verifica a vitória; se acabou, publica `ended` (com placar e MVP) e cancela o timer de turno. */
   private checkWinner(): boolean {
     const a = this.active;
     if (!a) return false;
@@ -591,7 +816,8 @@ export class MatchManager {
     a.winner = winner;
     a.turnPhase = "ENDED";
     this.clearTurnTimer();
-    this.emit({ type: "ended", winner, players: this.copyPlayers() });
+    const stats = this.statsList();
+    this.emit({ type: "ended", winner, players: this.copyPlayers(), stats, mvpPlayerId: pickMvp(stats) });
     return true;
   }
 
@@ -619,13 +845,48 @@ export class MatchManager {
   // Helpers
   // -------------------------------------------------------------------------
 
+  /** Inimigo: qualquer outro jogador, exceto aliado de time no 2v2. */
+  private isEnemy(shooter: MatchPlayerState, target: MatchPlayerState, mode: GameMode): boolean {
+    if (target.playerId === shooter.playerId) return false;
+    if (mode === "2v2" && shooter.team !== null && target.team === shooter.team) return false;
+    return true;
+  }
+
+  /** Placar em ordem de entrada. `survived` vem do estado atual dos personagens. */
+  private statsList(): MatchPlayerStats[] {
+    const a = this.active;
+    if (!a) return [];
+    return [...a.stats.values()].map((s) => ({
+      playerId: s.playerId,
+      nickname: s.nickname,
+      team: s.team,
+      damageDealt: s.damageDealt,
+      kills: s.kills,
+      shotsFired: s.shotsFired,
+      shotsHit: s.shotsHit,
+      itemsUsed: s.itemsUsed,
+      survived: a.players.some((p) => p.playerId === s.playerId && p.alive),
+    }));
+  }
+
+  /**
+   * Recalcula a inclinação do personagem depois de mover, cair, ser empurrado por cratera ou teleportar,
+   * e reajusta a mira para continuar dentro do cone físico dele.
+   */
+  private refreshTerrain(player: MatchPlayerState, mask: Uint8Array): void {
+    player.slopeAngle = computeTerrainSlopeDeg(mask, player.x, player.y);
+    player.aimAngle = clampAimToBounds(player.aimAngle, getAimAngleBounds(player.facing, player.slopeAngle));
+  }
+
   private playerById(id: string | null): MatchPlayerState | undefined {
     if (id === null || !this.active) return undefined;
     return this.active.players.find((p) => p.playerId === id);
   }
 
   private copyPlayers(): MatchPlayerState[] {
-    return this.active ? this.active.players.map((p) => ({ ...p })) : [];
+    return this.active
+      ? this.active.players.map((p) => ({ ...p, items: { ...p.items }, armedItems: [...p.armedItems] }))
+      : [];
   }
 
   private plan(room: RoomState): Outcome<{ mask: Uint8Array; spawns: SpawnAssignment[] }> {

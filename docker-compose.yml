@@ -1,4 +1,25 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ddtank-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ddtank}
+      # Padrão só para desenvolvimento local. Defina POSTGRES_PASSWORD no .env antes de expor a porta.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ddtank-dev-only}
+      POSTGRES_DB: ${POSTGRES_DB:-ddtank}
+    # Só no loopback do host (5435 evita conflito com 5432 e 5434 já usadas na máquina).
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5435}:5432"
+    volumes:
+      - ddtank_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ddtank} -d ${POSTGRES_DB:-ddtank}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
   app:
     build:
       context: .
@@ -6,7 +27,17 @@ services:
     container_name: ddtank
     env_file:
       - .env
+    environment:
+      # Dentro da rede do compose: o host é o serviço postgres, porta interna 5432.
+      DATABASE_URL: postgres://${POSTGRES_USER:-ddtank}:${POSTGRES_PASSWORD:-ddtank-dev-only}@postgres:5432/${POSTGRES_DB:-ddtank}
+    depends_on:
+      postgres:
+        condition: service_healthy
     # Mesma porta dentro e fora do container (padrão 3000:3000).
     ports:
       - "${PORT:-3000}:${PORT:-3000}"
     restart: unless-stopped
+
+volumes:
+  # Dados de contas, sessões e partidas. Sobrevivem a `docker compose down` e a rebuilds.
+  ddtank_pgdata:

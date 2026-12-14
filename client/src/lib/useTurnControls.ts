@@ -1,16 +1,23 @@
 import { useEffect, useRef } from "react";
-import { MAX_AIM_ANGLE, MIN_AIM_ANGLE, type Facing } from "@ddtank/shared";
+import { clampAimToBounds, type AimBounds, type Facing, type ItemId } from "@ddtank/shared";
+import { itemForKey } from "./itemKeys";
 
 interface Options {
   /** Verdadeiro só na vez do jogador local, em fase de mira e vivo. */
   enabled: boolean;
   /** Ângulo atual confirmado pelo servidor. */
   aimAngle: number;
+  /** Cone de mira do personagem (depende da inclinação do terreno). */
+  aimBounds: AimBounds;
   move(direction: Facing): Promise<string | null>;
   aim(angle: number): Promise<string | null>;
   pass(): Promise<string | null>;
+  /** Teclas 1 a 4: arma o modificador ou usa o Kit Médico. */
+  toggleItem(id: ItemId): Promise<string | null>;
   /** Avisa quando W/S começam ou param de ser segurados. */
   onAimHold(held: boolean): void;
+  /** Mostra o passo de mira na tela na hora, antes da confirmação do servidor. */
+  onLocalAim(angle: number): void;
   onError(message: string): void;
 }
 
@@ -29,13 +36,30 @@ const KEYS = {
 /** Intervalo entre envios enquanto a tecla está pressionada (acima do mínimo de 35 ms do servidor). */
 const TICK_MS = 45;
 
-/** Teclado do turno: A/D (ou setas) andam, W/S (ou setas) mudam a mira, P passa a vez. */
-export function useTurnControls({ enabled, aimAngle, move, aim, pass, onAimHold, onError }: Options): TurnControls {
-  const latest = useRef({ move, aim, pass, onAimHold, onError });
+/** Campo de texto: teclas de atalho não devem disparar ações do jogo. */
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
+}
+
+/** Teclado do turno: A/D (ou setas) andam, W/S (ou setas) mudam a mira, P passa a vez, 1-4 usam itens. */
+export function useTurnControls({
+  enabled,
+  aimAngle,
+  aimBounds,
+  move,
+  aim,
+  pass,
+  toggleItem,
+  onAimHold,
+  onLocalAim,
+  onError,
+}: Options): TurnControls {
+  const latest = useRef({ move, aim, pass, toggleItem, onAimHold, onLocalAim, onError, aimBounds });
   const angleRef = useRef(aimAngle);
 
   useEffect(() => {
-    latest.current = { move, aim, pass, onAimHold, onError };
+    latest.current = { move, aim, pass, toggleItem, onAimHold, onLocalAim, onError, aimBounds };
   });
 
   useEffect(() => {
@@ -70,7 +94,15 @@ export function useTurnControls({ enabled, aimAngle, move, aim, pass, onAimHold,
         if (key.startsWith("arrow")) event.preventDefault();
         return;
       }
-      if (key === "p" && !event.repeat) report(latest.current.pass());
+      if (key === "p" && !event.repeat) {
+        report(latest.current.pass());
+        return;
+      }
+      // 1 a 4 usam itens, mas não quando o foco está num campo de texto.
+      const item = itemForKey(key);
+      if (item && !event.repeat && !isTypingTarget(event.target)) {
+        report(latest.current.toggleItem(item));
+      }
     };
     const onKeyUp = (event: KeyboardEvent) => {
       setKey(event.key.toLowerCase(), false);
@@ -88,9 +120,12 @@ export function useTurnControls({ enabled, aimAngle, move, aim, pass, onAimHold,
         latest.current.onAimHold(aimingNow);
       }
       if (aimingNow) {
-        const next = Math.min(MAX_AIM_ANGLE, Math.max(MIN_AIM_ANGLE, angleRef.current + (held.up ? 1 : -1)));
+        // Mesmo clamp do servidor. Sem flags de envio pendente: cada tique manda o passo, e o servidor
+        // responde com o estado. Walk e mira são canais separados (move e aim não se bloqueiam).
+        const next = clampAimToBounds(angleRef.current + (held.up ? 1 : -1), latest.current.aimBounds);
         if (next !== angleRef.current) {
           angleRef.current = next;
+          latest.current.onLocalAim(next);
           report(latest.current.aim(next));
         }
       }

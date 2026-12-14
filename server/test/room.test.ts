@@ -52,11 +52,11 @@ function errorOf(result: Outcome): string {
   return (result as { ok: false; error: string }).error;
 }
 
-/** Entra com um socket e devolve as credenciais. */
+/** Entra com um socket usando uma conta de teste (id "acc-<socket>"). */
 function join(room: RoomManager, socketId: string, nickname: string) {
-  const r = room.join(socketId, { nickname });
+  const r = room.join(socketId, { playerId: "acc-" + socketId, nickname: nickname });
   assert.equal(r.ok, true, `join de ${nickname} deveria funcionar`);
-  return r as { ok: true; playerId: string; sessionToken: string };
+  return r as { ok: true; playerId: string };
 }
 
 function playerByNick(room: RoomManager, nickname: string) {
@@ -69,25 +69,28 @@ describe("RoomManager: entrada e validação", () => {
   it("limita a sala a maxPlayers e rejeita a quinta entrada", () => {
     const { room } = setup();
     ["Ana", "Beto", "Caio", "Dani"].forEach((n, i) => join(room, `s${i}`, n));
-    assert.match(errorOf(room.join("s4", { nickname: "Eva" })), /Sala cheia/);
+    assert.match(errorOf(room.join("s4", { playerId: "acc-s4", nickname: "Eva" })), /Sala cheia/);
     assert.equal(room.getState().players.length, 4);
   });
 
   it("valida o apelido (tamanho e caracteres) e bloqueia duplicado sem diferenciar maiúsculas", () => {
     const { room } = setup();
-    assert.match(errorOf(room.join("a", { nickname: " x " })), /entre 2 e 16/);
-    assert.match(errorOf(room.join("a", { nickname: "a".repeat(17) })), /entre 2 e 16/);
-    assert.match(errorOf(room.join("a", { nickname: "<script>" })), /apenas letras/);
+    assert.match(errorOf(room.join("a", { playerId: "acc-a", nickname: " x " })), /entre 2 e 16/);
+    assert.match(errorOf(room.join("a", { playerId: "acc-a", nickname: "a".repeat(17) })), /entre 2 e 16/);
+    assert.match(errorOf(room.join("a", { playerId: "acc-a", nickname: "<script>" })), /apenas letras/);
     join(room, "a", "Ana");
-    assert.match(errorOf(room.join("b", { nickname: "  ANA " })), /já está em uso/);
+    assert.match(errorOf(room.join("b", { playerId: "acc-b", nickname: "  ANA " })), /já está em uso/);
   });
 
-  it("nunca expõe sessionToken no estado público", () => {
+  it("o id da conta vira o id do jogador e o estado público não traz segredos", () => {
     const { room } = setup();
-    const creds = join(room, "a", "Ana");
+    const joined = join(room, "a", "Ana");
+    assert.equal(joined.playerId, "acc-a");
+    assert.equal(room.getState().players[0]!.id, "acc-a");
     const json = JSON.stringify(room.getState());
-    assert.equal(json.includes(creds.sessionToken), false);
+    assert.equal(json.includes("passwordHash"), false);
     assert.equal(json.includes("tokenHash"), false);
+    assert.equal(json.includes("sessionToken"), false);
   });
 });
 
@@ -101,10 +104,10 @@ describe("RoomManager: fase PLAYING e reconexão", () => {
     room.setReady("sb", true);
     assert.equal(room.startMatch("sa").ok, true);
 
-    assert.match(errorOf(room.join("sc", { nickname: "Caio" })), /Partida em andamento/);
+    assert.match(errorOf(room.join("sc", { playerId: "acc-sc", nickname: "Caio" })), /Partida em andamento/);
 
     room.handleDisconnect("sb");
-    const back = room.join("sb2", { playerId: b.playerId, sessionToken: b.sessionToken });
+    const back = room.join("sb2", { playerId: b.playerId, nickname: "Beto" });
     assert.equal(back.ok, true);
     assert.equal(a.playerId !== b.playerId, true);
     assert.equal(playerByNick(room, "Beto").connected, true);
@@ -123,7 +126,7 @@ describe("RoomManager: fase PLAYING e reconexão", () => {
     assert.equal(playerByNick(room, "Ana").connected, false);
     assert.equal(scheduler.pending, 1, "deve haver timer de tolerância");
 
-    const back = room.join("sa2", { playerId: a.playerId, sessionToken: a.sessionToken });
+    const back = room.join("sa2", { playerId: a.playerId, nickname: "Ana" });
     assert.equal(back.ok, true);
     const after = playerByNick(room, "Ana");
     assert.equal(after.connected, true);
@@ -143,12 +146,25 @@ describe("RoomManager: fase PLAYING e reconexão", () => {
     assert.deepEqual(names, ["Ana"]);
   });
 
-  it("rejeita token inválido na reconexão", () => {
+  it("a mesma conta em outra aba assume a vaga e o socket antigo perde o vínculo", () => {
     const { room } = setup();
-    const a = join(room, "sa", "Ana");
-    room.handleDisconnect("sa");
-    const r = room.join("sa2", { playerId: a.playerId, sessionToken: "token-falso" });
-    assert.match(errorOf(r), /Sessão inválida/);
+    join(room, "sa", "Ana");
+    join(room, "sb", "Beto");
+    room.authenticateAdmin("sa", PASSWORD, "ip");
+
+    const takeover = room.join("sa2", { playerId: "acc-sa", nickname: "Ana" });
+    assert.equal(takeover.ok, true);
+    assert.equal(room.getState().players.length, 2, "não pode ocupar dois slots");
+    assert.equal(playerByNick(room, "Ana").isAdmin, true, "admin é preservado no takeover");
+
+    assert.match(errorOf(room.setReady("sa", true)), /Você não está na sala/, "socket antigo perdeu a vaga");
+    assert.equal(room.setReady("sa2", true).ok, true, "socket novo age como o jogador");
+  });
+
+  it("conta diferente com apelido de outra conta é recusada", () => {
+    const { room } = setup();
+    join(room, "sa", "Ana");
+    assert.match(errorOf(room.join("sx", { playerId: "acc-outro", nickname: "Ana" })), /já está em uso/);
   });
 
   it("mantém o jogador em PLAYING ao desconectar, sem remover após a tolerância", () => {

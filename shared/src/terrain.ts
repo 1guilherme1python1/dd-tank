@@ -144,16 +144,20 @@ export const FOOT_HALF_WIDTH = 6;
 const MIN_FOOT_SUPPORT = 3;
 
 /** Primeira linha entre fromY e toY com apoio sólido sob os pés em x. null se não houver. */
-export function findFootSupportY(mask: Uint8Array, x: number, fromY: number, toY = WORLD_HEIGHT - 1): number | null {
+function isFootRowSolid(mask: Uint8Array, x: number, row: number): boolean {
   const cx = Math.floor(x);
+  let solid = 0;
+  for (let dx = -FOOT_HALF_WIDTH; dx <= FOOT_HALF_WIDTH; dx++) {
+    if (isSolidPixel(mask, cx + dx, row)) solid++;
+  }
+  return solid >= MIN_FOOT_SUPPORT;
+}
+
+export function findFootSupportY(mask: Uint8Array, x: number, fromY: number, toY = WORLD_HEIGHT - 1): number | null {
   const top = Math.max(0, Math.floor(fromY));
   const bottom = Math.min(WORLD_HEIGHT - 1, Math.floor(toY));
   for (let py = top; py <= bottom; py++) {
-    let solid = 0;
-    for (let dx = -FOOT_HALF_WIDTH; dx <= FOOT_HALF_WIDTH; dx++) {
-      if (isSolidPixel(mask, cx + dx, py)) solid++;
-    }
-    if (solid >= MIN_FOOT_SUPPORT) return py;
+    if (isFootRowSolid(mask, x, py)) return py;
   }
   return null;
 }
@@ -166,6 +170,41 @@ export function settlePlayerY(mask: Uint8Array, x: number, currentY: number): nu
   // Começa uma linha abaixo dos pés: um personagem já apoiado devolve o mesmo y.
   const surface = findFootSupportY(mask, x, Math.floor(currentY) + PLAYER_RADIUS + 1);
   return surface === null ? null : surface - PLAYER_RADIUS - 1;
+}
+
+/** Há terreno sólido no retângulo de colunas [x0, x1] e linhas [y0, y1] (inclusive). */
+function hasSolidInBox(mask: Uint8Array, x0: number, x1: number, y0: number, y1: number): boolean {
+  const left = Math.floor(Math.min(x0, x1));
+  const right = Math.floor(Math.max(x0, x1));
+  for (let py = Math.floor(y0); py <= Math.floor(y1); py++) {
+    for (let px = left; px <= right; px++) {
+      if (isSolidPixel(mask, px, py)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Corpo ao caminhar, em duas faixas estreitas em vez do círculo inteiro (que travava em qualquer subida
+ * acima de ~32°, porque a borda da frente do círculo batia no chão que ainda não era apoio):
+ * - coluna central (x ± 2), do peito até MAX_CLIMB_PX acima dos pés: é a faixa que decide se o degrau ou a
+ *   rampa cabe. Os pés assentam na superfície, então a coluna central não enxerga o chão à frente;
+ * - faixa da frente (as duas colunas da borda do círculo), da cabeça até o peito: para o corpo em paredes
+ *   e tetos antes de encostar no desenho.
+ * (x, nextY) é o centro candidato; dir é +1 (direita) ou -1 (esquerda).
+ */
+export function isWalkShaftClear(mask: Uint8Array, x: number, nextY: number, dir: 1 | -1): boolean {
+  const feetY = nextY + PLAYER_RADIUS;
+  const chestY = nextY - 0.6 * PLAYER_RADIUS;
+  const centreHit = hasSolidInBox(mask, x - 2, x + 2, chestY, feetY - MAX_CLIMB_PX);
+  const frontHit = hasSolidInBox(
+    mask,
+    x + dir * (PLAYER_RADIUS - 1),
+    x + dir * PLAYER_RADIUS,
+    nextY - PLAYER_RADIUS,
+    chestY,
+  );
+  return !centreHit && !frontHit;
 }
 
 /** Corpo (círculo de raio PLAYER_RADIUS) sem terreno sólido na posição (x, y). */
@@ -188,24 +227,77 @@ export interface HorizontalStep {
 }
 
 /**
- * Um passo horizontal de MOVE_STEP_PX. Sobe até MAX_CLIMB_PX, não atravessa parede nem teto.
- * Sem chão na faixa de subida, cai pela nova coluna (ou morre no abismo).
+ * Um passo horizontal de MOVE_STEP_PX, feito em micro-passos de 1 px. Em cada um, o personagem assenta
+ * na superfície mais alta perto dos pés (no máximo MAX_CLIMB_PX de subida no passo inteiro). Para na
+ * primeira parede ou teto (o progresso anterior fica). Sem chão ao alcance, cai pela nova coluna.
  */
 export function stepPlayerHorizontal(mask: Uint8Array, x: number, y: number, direction: Facing): HorizontalStep {
   const dir = direction === "right" ? 1 : -1;
-  const nextX = Math.min(WORLD_WIDTH - PLAYER_RADIUS, Math.max(PLAYER_RADIUS, x + dir * MOVE_STEP_PX));
-  if (nextX === x) return { moved: false, x, y, fellOut: false };
+  const target = Math.min(WORLD_WIDTH - PLAYER_RADIUS, Math.max(PLAYER_RADIUS, x + dir * MOVE_STEP_PX));
+  if (target === x) return { moved: false, x, y, fellOut: false };
 
-  const feetY = y + PLAYER_RADIUS;
-  const support = findFootSupportY(mask, nextX, feetY + 1 - MAX_CLIMB_PX, feetY + 1 + MAX_CLIMB_PX);
-  if (support !== null) {
+  let cx = x;
+  let cy = y;
+  let moved = false;
+  const micro = Math.abs(target - x);
+  for (let i = 0; i < micro; i++) {
+    const nx = cx + dir;
+    const feetY = cy + PLAYER_RADIUS;
+    // Janela de degrau: do topo alcançável (MAX_CLIMB_PX acima dos pés) até MAX_CLIMB_PX abaixo.
+    const top = feetY - MAX_CLIMB_PX;
+    const support = findFootSupportY(mask, nx, top, feetY + MAX_CLIMB_PX);
+    if (support === null) {
+      // Sem chão ao alcance: se o corpo ainda não bate em nada, cai pela nova coluna.
+      if (!isWalkShaftClear(mask, nx, cy, dir)) break;
+      const fallY = settlePlayerY(mask, nx, cy);
+      if (fallY === null) return { moved: true, x: nx, y: WORLD_HEIGHT + PLAYER_RADIUS, fellOut: true };
+      return { moved: true, x: nx, y: fallY, fellOut: false };
+    }
+    // Apoio logo no topo da janela com sólido também acima dele: é uma parede, não um degrau.
+    if (support === top && isFootRowSolid(mask, nx, top - 1)) break;
     const nextY = support - PLAYER_RADIUS - 1;
-    if (!isBodyClear(mask, nextX, nextY)) return { moved: false, x, y, fellOut: false };
-    return { moved: true, x: nextX, y: nextY, fellOut: false };
+    if (!isWalkShaftClear(mask, nx, nextY, dir)) break;
+    cx = nx;
+    cy = nextY;
+    moved = true;
   }
+  return moved ? { moved: true, x: cx, y: cy, fellOut: false } : { moved: false, x, y, fellOut: false };
+}
 
-  // Sem chão ao alcance: o personagem cai pela nova coluna.
-  const fallY = settlePlayerY(mask, nextX, y);
-  if (fallY === null) return { moved: true, x: nextX, y: WORLD_HEIGHT + PLAYER_RADIUS, fellOut: true };
-  return { moved: true, x: nextX, y: fallY, fellOut: false };
+/** Distância horizontal (px) das amostras de terreno em x - dx e x + dx. */
+export const SLOPE_SAMPLE_DX = 10;
+/** Limite da inclinação do personagem e da mira em terreno íngreme, em graus. */
+export const MAX_TERRAIN_SLOPE_DEG = 45;
+/** Janela vertical (px) em torno dos pés onde a superfície é procurada. */
+const SLOPE_SEARCH_PX = 22;
+
+/** Superfície mais próxima de footY na coluna x: pixel sólido com vazio logo acima. null se não há. */
+function nearestSurfaceY(mask: Uint8Array, x: number, footY: number): number | null {
+  const px = Math.floor(x);
+  for (let d = 0; d <= SLOPE_SEARCH_PX; d++) {
+    const candidates = d === 0 ? [footY] : [footY - d, footY + d];
+    for (const py of candidates) {
+      if (isSolidPixel(mask, px, py) && !isSolidPixel(mask, px, py - 1)) return py;
+    }
+  }
+  return null;
+}
+
+/**
+ * Inclinação do chão sob o personagem centrado em (x, y), em graus.
+ * Positivo = o chão desce para a direita; negativo = sobe para a direita. Limitada a ±MAX_TERRAIN_SLOPE_DEG.
+ * Lado sem chão (borda de ilha ou cratera) usa footY como referência. Sem chão nenhum: 0.
+ */
+export function computeTerrainSlopeDeg(mask: Uint8Array, x: number, y: number): number {
+  const footY = Math.floor(y + PLAYER_RADIUS);
+  const left = nearestSurfaceY(mask, x - SLOPE_SAMPLE_DX, footY);
+  const right = nearestSurfaceY(mask, x + SLOPE_SAMPLE_DX, footY);
+  if (left === null && right === null) return 0;
+
+  const yLeft = left ?? footY;
+  const yRight = right ?? footY;
+  const deg = Math.atan2(yRight - yLeft, 2 * SLOPE_SAMPLE_DX) * (180 / Math.PI);
+  const clamped = Math.min(MAX_TERRAIN_SLOPE_DEG, Math.max(-MAX_TERRAIN_SLOPE_DEG, deg));
+  // + 0 converte -0 em 0 para o resultado ser estável em comparações.
+  return Math.round(clamped * 10) / 10 + 0;
 }

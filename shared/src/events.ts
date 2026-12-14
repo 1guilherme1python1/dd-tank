@@ -10,6 +10,8 @@ import type {
   MatchPlayerUpdatedPayload,
   MatchState,
   MatchTurnChangedPayload,
+  PlayerHealedPayload,
+  ToggleItemPayload,
 } from "./match.js";
 
 /**
@@ -34,6 +36,7 @@ export const SOCKET_EVENTS = {
   ADMIN_KICK_PLAYER: "admin:kickPlayer",
   ADMIN_START_MATCH: "admin:startMatch",
   ADMIN_RETURN_TO_LOBBY: "admin:returnToLobby",
+  ADMIN_REMATCH: "admin:rematch",
 
   // Estado (server -> client)
   ROOM_STATE: "room:state",
@@ -46,6 +49,7 @@ export const SOCKET_EVENTS = {
   MATCH_TURN_CHANGED: "match:turnChanged",
   MATCH_ENDED: "match:ended",
   MATCH_SHOT_FIRED: "match:shotFired",
+  MATCH_PLAYER_HEALED: "match:playerHealed",
 
   // Partida (client -> server)
   MATCH_DEBUG_CRATER: "match:debugCrater",
@@ -53,6 +57,7 @@ export const SOCKET_EVENTS = {
   MATCH_AIM: "match:aim",
   MATCH_PASS_TURN: "match:passTurn",
   MATCH_FIRE: "match:fire",
+  MATCH_TOGGLE_ITEM: "match:toggleItem",
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -65,15 +70,14 @@ export interface AckResponse {
   error?: string;
 }
 
+/** Entrada no Salão: só com uma conta válida (token de /api/auth/login ou /register). */
 export interface JoinPayload {
-  nickname: string;
-  playerId?: string;
-  sessionToken?: string;
+  authToken: string;
 }
 
 export interface JoinAckResponse extends AckResponse {
+  /** Igual ao id da conta: a mesma conta sempre ocupa a mesma vaga. */
   playerId?: string;
-  sessionToken?: string;
 }
 
 export interface SetReadyPayload {
@@ -131,6 +135,7 @@ export interface ServerToClientEvents {
   [SOCKET_EVENTS.MATCH_TURN_CHANGED]: (payload: MatchTurnChangedPayload) => void;
   [SOCKET_EVENTS.MATCH_ENDED]: (payload: MatchEndedPayload) => void;
   [SOCKET_EVENTS.MATCH_SHOT_FIRED]: (payload: MatchShotFiredPayload) => void;
+  [SOCKET_EVENTS.MATCH_PLAYER_HEALED]: (payload: PlayerHealedPayload) => void;
 }
 
 /** Eventos emitidos pelo cliente para o servidor (todos com ack). */
@@ -148,10 +153,12 @@ export interface ClientToServerEvents {
   [SOCKET_EVENTS.ADMIN_KICK_PLAYER]: (payload: KickPlayerPayload, ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.ADMIN_START_MATCH]: (ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.ADMIN_RETURN_TO_LOBBY]: (ack: (res: AckResponse) => void) => void;
+  [SOCKET_EVENTS.ADMIN_REMATCH]: (ack: (res: AckResponse) => void) => void;
 
   [SOCKET_EVENTS.MATCH_DEBUG_CRATER]: (payload: DebugCraterPayload, ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.MATCH_MOVE]: (payload: MatchMovePayload, ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.MATCH_AIM]: (payload: MatchAimPayload, ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.MATCH_PASS_TURN]: (ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.MATCH_FIRE]: (payload: FireShotPayload, ack: (res: AckResponse) => void) => void;
+  [SOCKET_EVENTS.MATCH_TOGGLE_ITEM]: (payload: ToggleItemPayload, ack: (res: AckResponse) => void) => void;
 }

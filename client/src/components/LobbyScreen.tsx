@@ -1,28 +1,54 @@
-import type { MatchConfig, Player, RoomState, TeamColor } from "@ddtank/shared";
-import { Button, Card } from "./ui";
+import { useEffect, useRef, type ReactNode } from "react";
+import { playReadyStamp } from "../lib/soundEngine";
+import {
+  AVAILABLE_MAPS,
+  type MatchConfig,
+  type Player,
+  type RoomState,
+  type TeamColor,
+} from "@ddtank/shared";
 import ConfigPanel from "./ConfigPanel";
+import MapPreview from "./MapPreview";
+import PlayerAvatar from "./PlayerAvatar";
+import { GameButton, GoldFrame, Plaque, WoodPanel } from "./gameTheme";
+import { startBlockReason } from "../lib/roomRules";
 
 const TEAMS: TeamColor[] = ["RED", "BLUE"];
 const TEAM_NAME: Record<TeamColor, string> = { RED: "Time Vermelho", BLUE: "Time Azul" };
-const TEAM_STYLE: Record<TeamColor, string> = {
-  RED: "border-rose-500/40 text-rose-300",
-  BLUE: "border-sky-500/40 text-sky-300",
-};
+const TEAM_HEX: Record<TeamColor, string> = { RED: "#e11d48", BLUE: "#2563eb" };
+/** Cores do FFA (sem time): uma por posição. */
+const FFA_HEX = ["#f59e0b", "#10b981", "#a855f7", "#06b6d4"];
+/** Mínimo de cartões: a grade é 2x2. */
+const MIN_CARDS = 4;
 
-/** Motivo pelo qual o admin ainda não pode iniciar (espelha as regras do servidor). */
-export function startBlockReason(room: RoomState): string | null {
-  const online = room.players.filter((p) => p.connected);
-  if (online.length < 2) return "Precisa de pelo menos 2 jogadores conectados.";
+type Cell =
+  | { kind: "player"; key: string; player: Player; color: string }
+  | { kind: "empty"; key: string; team: TeamColor | null };
 
-  const notReady = online.filter((p) => !p.isReady);
-  if (notReady.length > 0) return `Aguardando ficar pronto: ${notReady.map((p) => p.nickname).join(", ")}.`;
-
+/**
+ * Cartões da grade 2x2. No 2v2 a linha de cima é o time vermelho e a de baixo o azul;
+ * no FFA os jogadores entram na ordem de chegada, com vagas vazias até 4.
+ */
+function buildCells(room: RoomState): Cell[] {
   if (room.config.mode === "2v2") {
-    for (const team of TEAMS) {
-      if (!online.some((p) => p.team === team)) return `${TEAM_NAME[team]} precisa de pelo menos 1 jogador conectado.`;
-    }
+    const capacity = Math.ceil(room.maxPlayers / 2);
+    return TEAMS.flatMap((team) => {
+      const members = room.players.filter((p) => p.team === team);
+      return Array.from({ length: capacity }, (_, i): Cell => {
+        const player = members[i];
+        return player
+          ? { kind: "player", key: player.id, player, color: TEAM_HEX[team] }
+          : { kind: "empty", key: `${team}-${i}`, team };
+      });
+    });
   }
-  return null;
+  const total = Math.max(MIN_CARDS, room.maxPlayers);
+  return Array.from({ length: total }, (_, i): Cell => {
+    const player = room.players[i];
+    return player
+      ? { kind: "player", key: player.id, player, color: FFA_HEX[i % FFA_HEX.length] }
+      : { kind: "empty", key: `ffa-${i}`, team: null };
+  });
 }
 
 interface Props {
@@ -40,8 +66,9 @@ interface Props {
   onStartMatch(): void;
 }
 
-function PlayerSlot({
+function PlayerCard({
   player,
+  color,
   isMe,
   isAdmin,
   is2v2,
@@ -49,6 +76,7 @@ function PlayerSlot({
   onKick,
 }: {
   player: Player;
+  color: string;
   isMe: boolean;
   isAdmin: boolean;
   is2v2: boolean;
@@ -56,32 +84,39 @@ function PlayerSlot({
   onKick(): void;
 }) {
   const status = !player.connected
-    ? { text: "Reconectando...", cls: "text-amber-300" }
+    ? "Reconectando..."
     : player.isReady
-      ? { text: "Pronto", cls: "text-emerald-300" }
-      : { text: "Aguardando", cls: "text-slate-400" };
+      ? "Pronto para a batalha"
+      : "Aguardando...";
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900 px-3 py-3">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate font-semibold">{player.nickname}</span>
-          {isMe && <span className="text-xs text-slate-500">(você)</span>}
-          {player.isAdmin && (
-            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">ADMIN</span>
-          )}
-        </div>
-        <p className={`text-xs ${status.cls}`}>{status.text}</p>
+    <div
+      className="parchment relative flex min-h-[170px] flex-col gap-2 p-3"
+      style={{ borderColor: color }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate font-display text-base font-bold" title={player.nickname}>
+          {player.nickname}
+        </span>
+        {isMe && <span className="shrink-0 text-xs font-bold text-[#8a5a2b]">(você)</span>}
       </div>
 
-      {isAdmin && (
-        <div className="flex shrink-0 items-center gap-2">
+      <div className="flex justify-center">
+        <PlayerAvatar color={color} size={72} crowned={player.isAdmin} />
+      </div>
+
+      <p className={`text-center text-xs font-bold ${player.connected ? "text-[#5b3a1f]" : "text-amber-700"}`}>
+        {status}
+      </p>
+
+      {isAdmin && !isMe && (
+        <div className="mt-auto flex items-center justify-between gap-2">
           {is2v2 && player.team && (
             <select
               aria-label={`Time de ${player.nickname}`}
               value={player.team}
               onChange={(e) => onMove(e.target.value as TeamColor)}
-              className="rounded bg-slate-800 px-2 py-1 text-xs"
+              className="min-w-0 flex-1 rounded-md border border-[#8a5a2b] bg-[#fffaf0] px-1 py-1 text-xs"
             >
               {TEAMS.map((team) => (
                 <option key={team} value={team}>
@@ -90,121 +125,155 @@ function PlayerSlot({
               ))}
             </select>
           )}
-          {!isMe && (
-            <Button variant="danger" className="px-2 py-1 text-xs" onClick={onKick}>
-              Kick
-            </Button>
-          )}
+          <GameButton tone="ruby" small onClick={onKick}>
+            Expulsar
+          </GameButton>
         </div>
       )}
-    </div>
-  );
-}
 
-function EmptySlot() {
-  return (
-    <div className="flex items-center rounded-lg border border-dashed border-slate-800 px-3 py-3 text-sm text-slate-600">
-      Vaga vazia
+      {player.isReady && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <span className="stamp-ready">PRONTO!!</span>
+        </div>
+      )}
     </div>
   );
 }
 
 export default function LobbyScreen(props: Props) {
   const { room, me, connected } = props;
+
+  // Carimbo "PRONTO!!" com som ao marcar (não toca ao cancelar nem ao entrar já pronto).
+  const wasReady = useRef(me.isReady);
+  useEffect(() => {
+    if (me.isReady && !wasReady.current) playReadyStamp();
+    wasReady.current = me.isReady;
+  }, [me.isReady]);
   const is2v2 = room.config.mode === "2v2";
   const teamCapacity = Math.ceil(room.maxPlayers / 2);
   const blockReason = me.isAdmin ? startBlockReason(room) : null;
-
-  const renderPlayer = (player: Player) => (
-    <PlayerSlot
-      key={player.id}
-      player={player}
-      isMe={player.id === me.id}
-      isAdmin={me.isAdmin}
-      is2v2={is2v2}
-      onMove={(team) => props.onMovePlayer(player.id, team)}
-      onKick={() => props.onKick(player.id)}
-    />
-  );
+  const map = AVAILABLE_MAPS.find((m) => m.id === room.config.mapId);
+  const cells = buildCells(room);
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 px-5 py-4">
-        <div>
-          <p className="text-xs uppercase tracking-wider text-slate-500">Lobby</p>
-          <p className="text-lg font-semibold">
+    <div className="flex flex-col gap-4">
+      {/* Cabeçalho do Salão */}
+      <WoodPanel className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <Plaque>Salão de Jogos • Sala #1</Plaque>
+          <span className="font-display text-lg font-bold text-amber-200">
             {room.players.length} / {room.maxPlayers} jogadores
-          </p>
+          </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {me.isAdmin ? (
-            <span className="rounded-full bg-amber-500/20 px-3 py-1 text-xs font-bold text-amber-300">ADMIN ATIVO</span>
+            <Plaque className="text-sm text-amber-200">👑 ADMIN ATIVO</Plaque>
           ) : (
-            <Button variant="ghost" onClick={props.onOpenAdmin} disabled={!connected}>
+            <GameButton tone="royal" onClick={props.onOpenAdmin} disabled={!connected}>
               Modo Admin
-            </Button>
+            </GameButton>
           )}
-          <Button variant="danger" onClick={props.onLeave}>
-            Sair da sala
-          </Button>
+          <GameButton tone="ruby" onClick={props.onLeave}>
+            Voltar à Praça
+          </GameButton>
         </div>
-      </div>
+      </WoodPanel>
 
       {props.flash && (
-        <div role="alert" className="rounded-lg bg-rose-500/15 px-4 py-2 text-sm text-rose-200">
-          {props.flash}
+        <div role="alert" className="self-center">
+          <Plaque className="text-sm text-rose-100">{props.flash}</Plaque>
         </div>
       )}
 
-      <Card title="Jogadores">
-        {is2v2 ? (
-          <div className="grid gap-4 sm:grid-cols-2">
-            {TEAMS.map((team) => {
-              const members = room.players.filter((p) => p.team === team);
-              const canJoin = connected && me.team !== team && members.length < teamCapacity;
-              return (
-                <div key={team} className={`flex flex-col gap-3 rounded-xl border bg-slate-950/40 p-4 ${TEAM_STYLE[team]}`}>
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold uppercase tracking-wider">
-                      {TEAM_NAME[team]} <span className="text-slate-500">({members.length}/{teamCapacity})</span>
-                    </h3>
-                    {canJoin && (
-                      <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => props.onSelectTeam(team)}>
-                        Entrar
-                      </Button>
-                    )}
-                  </div>
-                  {Array.from({ length: teamCapacity }, (_, i) =>
-                    members[i] ? renderPlayer(members[i]) : <EmptySlot key={`empty-${team}-${i}`} />,
-                  )}
+      <div className="grid gap-4 lg:grid-cols-[1.25fr_0.9fr_0.85fr]">
+        {/* Coluna esquerda: grade 2x2 de jogadores */}
+        <GoldFrame className="bg-[#24140b]">
+          <WoodPanel className="grid h-full grid-cols-2 gap-3 p-4">
+            {cells.map((cell) => {
+              if (cell.kind === "player") {
+                return (
+                  <PlayerCard
+                    key={cell.key}
+                    player={cell.player}
+                    color={cell.color}
+                    isMe={cell.player.id === me.id}
+                    isAdmin={me.isAdmin}
+                    is2v2={is2v2}
+                    onMove={(team) => props.onMovePlayer(cell.player.id, team)}
+                    onKick={() => props.onKick(cell.player.id)}
+                  />
+                );
+              }
+              // Vaga vazia: no 2v2, clicar numa vaga do outro time troca de time.
+              const clickable =
+                is2v2 && cell.team !== null && connected && me.team !== cell.team &&
+                room.players.filter((p) => p.team === cell.team).length < teamCapacity;
+              const body = (
+                <>
+                  <span className="font-display text-sm font-bold text-[#8a5a2b]">
+                    {cell.team ? TEAM_NAME[cell.team] : "Vaga livre"}
+                  </span>
+                  <span className="text-xs text-[#8a5a2b]/80">
+                    {clickable ? "Clique para entrar" : "Aguardando jogador..."}
+                  </span>
+                </>
+              );
+              return clickable ? (
+                <button
+                  key={cell.key}
+                  type="button"
+                  onClick={() => cell.team && props.onSelectTeam(cell.team)}
+                  className="flex min-h-[170px] flex-col items-center justify-center gap-2 rounded-xl border-4 border-dashed border-[#c8963e] bg-[#f1dcae]/40 transition hover:bg-[#f1dcae]/70"
+                >
+                  {body}
+                </button>
+              ) : (
+                <div
+                  key={cell.key}
+                  className="flex min-h-[170px] flex-col items-center justify-center gap-2 rounded-xl border-4 border-dashed border-[#6e4421] bg-[#f1dcae]/15"
+                >
+                  {body}
                 </div>
               );
             })}
-          </div>
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-2">
-            {Array.from({ length: room.maxPlayers }, (_, i) =>
-              room.players[i] ? renderPlayer(room.players[i]) : <EmptySlot key={`empty-${i}`} />,
-            )}
-          </div>
-        )}
-      </Card>
+          </WoodPanel>
+        </GoldFrame>
 
-      <ConfigPanel config={room.config} editable={me.isAdmin && connected} onChange={props.onUpdateConfig} />
+        {/* Coluna central: prévia do mapa */}
+        <WoodPanel className="flex flex-col gap-3 p-4">
+          <Plaque className="self-start text-sm">{map?.name ?? room.config.mapId}</Plaque>
+          <MapPreview mapId={room.config.mapId} />
+          <p className="text-sm text-[#f5e6c4]/90">{map?.description}</p>
+          <div className="mt-auto flex flex-wrap gap-2 text-xs font-bold">
+            <Badge>{is2v2 ? "2v2" : "Todos contra Todos"}</Badge>
+            <Badge>{room.config.turnTimeSeconds}s por turno</Badge>
+            <Badge>{room.config.windEnabled ? "Vento ligado" : "Sem vento"}</Badge>
+            {is2v2 && <Badge>{room.config.friendlyFire ? "Fogo amigo" : "Sem fogo amigo"}</Badge>}
+          </div>
+        </WoodPanel>
 
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-5 sm:flex-row sm:items-center sm:justify-between">
-        <Button variant={me.isReady ? "ghost" : "success"} disabled={!connected} onClick={props.onToggleReady}>
-          {me.isReady ? "Cancelar pronto" : "Pronto"}
-        </Button>
+        {/* Coluna direita: regras e mochila */}
+        <ConfigPanel config={room.config} editable={me.isAdmin && connected} onChange={props.onUpdateConfig} />
+      </div>
+
+      {/* Rodapé: pronto e início */}
+      <WoodPanel className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <GameButton tone={me.isReady ? "ruby" : "green"} disabled={!connected} onClick={props.onToggleReady} className="text-lg">
+          {me.isReady ? "CANCELAR" : "PRONTO!"}
+        </GameButton>
         {me.isAdmin && (
           <div className="flex flex-col items-end gap-1">
-            <Button onClick={props.onStartMatch} disabled={!connected || blockReason !== null}>
-              Iniciar Partida
-            </Button>
-            {blockReason && <p className="max-w-xs text-right text-xs text-slate-400">{blockReason}</p>}
+            <GameButton tone="gold" onClick={props.onStartMatch} disabled={!connected || blockReason !== null} className="text-lg">
+              INICIAR BATALHA
+            </GameButton>
+            {blockReason && <p className="max-w-xs text-right text-xs text-[#e9d3a6]/80">{blockReason}</p>}
           </div>
         )}
-      </div>
+      </WoodPanel>
     </div>
   );
+}
+
+function Badge({ children }: { children: ReactNode }) {
+  return <span className="rounded-full border border-[#c8963e] bg-[#2a1709] px-2.5 py-1 text-[#fde9b5]">{children}</span>;
 }

@@ -1,6 +1,6 @@
-import { MAX_AIM_ANGLE, MIN_AIM_ANGLE, type Facing, type ShotImpact, type TrajectoryPoint } from "./match.js";
+import { ABSOLUTE_MAX_AIM_ANGLE, ABSOLUTE_MIN_AIM_ANGLE, type Facing, type ShotImpact, type TrajectoryPoint } from "./match.js";
 import type { GameMode } from "./room.js";
-import { PLAYER_RADIUS, WORLD_HEIGHT, WORLD_WIDTH, isSolidPixel } from "./terrain.js";
+import { PLAYER_RADIUS, WORLD_HEIGHT, WORLD_WIDTH, isBodyClear, isSolidPixel } from "./terrain.js";
 
 // ---------------------------------------------------------------------------
 // Constantes calibradas para a arena 1600x900. Servidor e cliente usam as mesmas.
@@ -36,8 +36,9 @@ export function powerToSpeed(power: number): number {
   return MIN_LAUNCH_SPEED + ((MAX_LAUNCH_SPEED - MIN_LAUNCH_SPEED) * (p - MIN_POWER)) / (MAX_POWER - MIN_POWER);
 }
 
+/** Clamp só nos limites absolutos da mira. O cone de cada personagem (ladeiras) é aplicado pelo servidor. */
 export function clampAimAngle(angle: number): number {
-  return clamp(angle, MIN_AIM_ANGLE, MAX_AIM_ANGLE);
+  return clamp(angle, ABSOLUTE_MIN_AIM_ANGLE, ABSOLUTE_MAX_AIM_ANGLE);
 }
 
 export interface ShotBody {
@@ -117,6 +118,25 @@ export function simulateShot(input: ShotInput): ShotResult {
 
   trajectory.push({ x: impact.x, y: impact.y, t });
   return { trajectory, impact, flightSeconds: t };
+}
+
+/** Aplica um multiplicador ao dano e arredonda para inteiro (ex.: +50% sobre 38 = 57). */
+export function scaleDamage(amount: number, multiplier: number): number {
+  return Math.round(amount * multiplier);
+}
+
+/**
+ * Ponto de pouso do teleporte: sobe a partir de logo acima do impacto até achar um corpo livre.
+ * Não assenta o personagem: quem cuida disso é a rotina de queda do servidor. null se não há espaço.
+ */
+export function findTeleportSpot(mask: Uint8Array, impact: { x: number; y: number }): { x: number; y: number } | null {
+  const x = Math.min(WORLD_WIDTH - PLAYER_RADIUS, Math.max(PLAYER_RADIUS, impact.x));
+  let y = Math.min(WORLD_HEIGHT - PLAYER_RADIUS, Math.max(PLAYER_RADIUS, impact.y - PLAYER_RADIUS));
+  while (y >= PLAYER_RADIUS) {
+    if (isBodyClear(mask, x, y)) return { x, y };
+    y -= 1;
+  }
+  return null;
 }
 
 export interface BlastBody {

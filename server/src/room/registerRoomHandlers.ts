@@ -1,19 +1,30 @@
+import { randomUUID } from "node:crypto";
 import type { Server, Socket } from "socket.io";
 import {
   SOCKET_EVENTS,
   type AckResponse,
   type ClientToServerEvents,
   type JoinAckResponse,
+  type MatchEndedPayload,
   type MatchTurnChangedPayload,
   type ServerToClientEvents,
 } from "@ddtank/shared";
+import type { AccountService } from "../auth/accounts.js";
+import type { AppRepository } from "../db/types.js";
 import type { MatchManager } from "../match/MatchManager.js";
+import { saveFinishedMatch } from "../stats/recordMatch.js";
 import type { Outcome, RoomManager } from "./RoomManager.js";
 
 type AppServer = Server<ClientToServerEvents, ServerToClientEvents>;
 type AppSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
 
 const KICKED_REASON = "Você foi removido da sala pelo administrador.";
+const JOIN_REQUIRES_ACCOUNT = "Entre com sua conta para jogar. Sua sessão pode ter expirado.";
+
+export interface SocketDeps {
+  accounts: AccountService;
+  repo: AppRepository;
+}
 
 /** Remove campos internos (ex.: targetSocketId) antes de responder ao cliente. */
 function toAck(result: Outcome<object>): AckResponse {
@@ -28,7 +39,33 @@ function respond<T>(ack: ((res: T) => void) | undefined, res: T): void {
  * Liga os eventos Socket.IO às operações da sala e da partida.
  * Única camada que conhece sockets: RoomManager e MatchManager não emitem nada.
  */
-export function registerRoomHandlers(io: AppServer, room: RoomManager, match: MatchManager): void {
+export function registerRoomHandlers(io: AppServer, room: RoomManager, match: MatchManager, deps: SocketDeps): void {
+  /** Id da partida em andamento. Gravada uma única vez, quando ela termina. */
+  let currentMatchId: string | null = null;
+
+  const beginMatchRecord = (): void => {
+    currentMatchId = randomUUID();
+  };
+
+  /** Grava a partida sem travar o fim de jogo: erro de banco só entra no log. */
+  const persistEndedMatch = (ended: MatchEndedPayload): void => {
+    const matchId = currentMatchId;
+    currentMatchId = null;
+    if (!matchId) return;
+    const state = room.getState();
+    saveFinishedMatch(deps.repo, {
+      matchId,
+      mode: state.config.mode,
+      mapId: state.config.mapId,
+      turnsCount: match.getState()?.turnNumber ?? 0,
+      finishedAt: new Date(),
+      ended,
+    }).catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[stats] falha ao gravar a partida ${matchId}: ${message}`);
+    });
+  };
+
   const broadcastState = (): void => {
     const state = match.getState();
     if (state) io.emit(SOCKET_EVENTS.MATCH_STATE, state);
@@ -67,9 +104,18 @@ export function registerRoomHandlers(io: AppServer, room: RoomManager, match: Ma
       case "shotFired":
         io.emit(SOCKET_EVENTS.MATCH_SHOT_FIRED, event.payload);
         break;
+      case "playerHealed":
+        io.emit(SOCKET_EVENTS.MATCH_PLAYER_HEALED, event.payload);
+        break;
       case "ended":
         room.finishMatch();
-        io.emit(SOCKET_EVENTS.MATCH_ENDED, { winner: event.winner, players: event.players });
+        io.emit(SOCKET_EVENTS.MATCH_ENDED, {
+          winner: event.winner,
+          players: event.players,
+          stats: event.stats,
+          mvpPlayerId: event.mvpPlayerId,
+        });
+        persistEndedMatch(event);
         break;
     }
   });
@@ -96,18 +142,27 @@ export function registerRoomHandlers(io: AppServer, room: RoomManager, match: Ma
     });
 
     socket.on(SOCKET_EVENTS.LOBBY_JOIN, (payload, ack) => {
-      const result = room.join(socket.id, payload);
-      if (result.ok) {
-        // Quem entra (ou reconecta) durante a partida recebe o estado completo, com todas as craters.
-        const state = match.getState();
-        if (state) socket.emit(SOCKET_EVENTS.MATCH_STATE, state);
-      }
-      respond<JoinAckResponse>(
-        ack,
-        result.ok
-          ? { ok: true, playerId: result.playerId, sessionToken: result.sessionToken }
-          : { ok: false, error: result.error },
-      );
+      // Sem conta válida não há entrada: o token é conferido no banco antes de tocar na sala.
+      deps.accounts
+        .authenticate(payload?.authToken)
+        .then((user) => {
+          if (!user) return respond<JoinAckResponse>(ack, { ok: false, error: JOIN_REQUIRES_ACCOUNT });
+          const result = room.join(socket.id, { playerId: user.id, nickname: user.displayName });
+          if (result.ok) {
+            // Quem entra (ou reconecta) durante a partida recebe o estado completo, com todas as craters.
+            const state = match.getState();
+            if (state) socket.emit(SOCKET_EVENTS.MATCH_STATE, state);
+          }
+          respond<JoinAckResponse>(
+            ack,
+            result.ok ? { ok: true, playerId: result.playerId } : { ok: false, error: result.error },
+          );
+        })
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          console.error(`[lobby] falha ao validar a entrada: ${message}`);
+          respond<JoinAckResponse>(ack, { ok: false, error: "Não foi possível entrar agora. Tente de novo." });
+        });
     });
 
     socket.on(SOCKET_EVENTS.LOBBY_LEAVE, (ack) => respond(ack, toAck(room.leave(socket.id))));
@@ -150,6 +205,7 @@ export function registerRoomHandlers(io: AppServer, room: RoomManager, match: Ma
         room.returnToLobby(socket.id);
         return respond(ack, toAck(ready));
       }
+      beginMatchRecord();
       broadcastState();
       broadcastTurn();
       respond(ack, { ok: true });
@@ -157,6 +213,23 @@ export function registerRoomHandlers(io: AppServer, room: RoomManager, match: Ma
 
     // Limpar a partida acontece no room.onChange (a sala voltou ao LOBBY).
     socket.on(SOCKET_EVENTS.ADMIN_RETURN_TO_LOBBY, (ack) => respond(ack, toAck(room.returnToLobby(socket.id))));
+
+    socket.on(SOCKET_EVENTS.ADMIN_REMATCH, (ack) => {
+      const started = room.rematch(socket.id);
+      if (!started.ok) return respond(ack, toAck(started));
+
+      // Descarta a partida anterior (com seus timers) antes de montar a nova.
+      match.reset();
+      const ready = match.start(room.getState());
+      if (!ready.ok) {
+        room.returnToLobby(socket.id);
+        return respond(ack, toAck(ready));
+      }
+      beginMatchRecord();
+      broadcastState();
+      broadcastTurn();
+      respond(ack, { ok: true });
+    });
 
     socket.on(SOCKET_EVENTS.MATCH_MOVE, (payload, ack) => {
       const who = room.requirePlayer(socket.id);
@@ -180,6 +253,12 @@ export function registerRoomHandlers(io: AppServer, room: RoomManager, match: Ma
       const who = room.requirePlayer(socket.id);
       if (!who.ok) return respond(ack, toAck(who));
       respond(ack, toAck(match.fire(who.playerId, payload)));
+    });
+
+    socket.on(SOCKET_EVENTS.MATCH_TOGGLE_ITEM, (payload, ack) => {
+      const who = room.requirePlayer(socket.id);
+      if (!who.ok) return respond(ack, toAck(who));
+      respond(ack, toAck(match.toggleOrUseItem(who.playerId, payload?.itemId)));
     });
 
     socket.on(SOCKET_EVENTS.MATCH_DEBUG_CRATER, (payload, ack) => {

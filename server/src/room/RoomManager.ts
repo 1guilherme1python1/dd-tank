@@ -1,8 +1,6 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   DEFAULT_MATCH_CONFIG,
   RECONNECT_GRACE_MS,
-  type JoinPayload,
   type MatchConfig,
   type Player,
   type RoomPhase,
@@ -17,10 +15,15 @@ export type Outcome<T extends object = object> = ({ ok: true } & T) | { ok: fals
 
 const fail = (error: string) => ({ ok: false as const, error });
 
+/** Conta autenticada que entra na sala (o servidor já validou o token da sessão). */
+export interface AccountIdentity {
+  /** Id da conta. Também é o id do jogador na sala e na partida. */
+  playerId: string;
+  nickname: string;
+}
+
 interface Session {
   playerId: string;
-  /** SHA-256 do sessionToken. O token em si nunca fica guardado. */
-  tokenHash: Buffer;
   nickname: string;
   team: TeamColor | null;
   isAdmin: boolean;
@@ -49,8 +52,6 @@ export interface RoomManagerOptions {
   reconnectGraceMs?: number;
   scheduler?: Scheduler;
 }
-
-const sha256 = (value: string): Buffer => createHash("sha256").update(value, "utf8").digest();
 
 const isTeam = (value: unknown): value is TeamColor => value === "RED" || value === "BLUE";
 const TEAM_LABEL: Record<TeamColor, string> = { RED: "Time Vermelho", BLUE: "Time Azul" };
@@ -118,34 +119,31 @@ export class RoomManager {
   // Entrada, reconexão e saída
   // -------------------------------------------------------------------------
 
-  join(socketId: string, payload: Partial<JoinPayload> = {}): Outcome<{ playerId: string; sessionToken: string }> {
+  /**
+   * Entrada de uma conta já autenticada (quem chama valida o token). O id da conta vira o id do jogador:
+   * - a mesma conta entrando de novo (F5, outra aba) assume a vaga existente, com time, pronto e admin;
+   * - conta nova entra no lobby, se houver vaga e o apelido estiver livre.
+   */
+  join(socketId: string, identity: AccountIdentity): Outcome<{ playerId: string }> {
     const bound = this.sessionFor(socketId);
     if (bound.ok) {
-      // Mesmo socket repetindo a entrada (ex.: retry do cliente): idempotente para o mesmo jogador.
-      const sameSession =
-        payload.playerId === bound.session.playerId &&
-        typeof payload.sessionToken === "string" &&
-        this.tokenMatches(bound.session, payload.sessionToken);
-      return sameSession
-        ? { ok: true, playerId: bound.session.playerId, sessionToken: payload.sessionToken as string }
+      // Mesmo socket repetindo a entrada (retry do cliente): idempotente para a mesma conta.
+      return bound.session.playerId === identity.playerId
+        ? { ok: true, playerId: bound.session.playerId }
         : fail("Você já está na sala.");
     }
 
-    if (payload.playerId && payload.sessionToken) {
-      return this.reattach(socketId, payload.playerId, payload.sessionToken);
-    }
+    const existing = this.sessions.get(identity.playerId);
+    if (existing) return this.takeOver(socketId, existing);
 
-    const nickname = validateNickname(payload.nickname);
+    const nickname = validateNickname(identity.nickname);
     if (!nickname.ok) return fail(nickname.error);
     if (this.phase !== "LOBBY") return fail("Partida em andamento. Aguarde o fim para entrar.");
     if (this.sessions.size >= this.maxPlayers) return fail("Sala cheia.");
     if (this.nicknameTaken(nickname.value)) return fail("Este apelido já está em uso na sala.");
 
-    const playerId = randomUUID();
-    const sessionToken = randomBytes(32).toString("base64url");
     const session: Session = {
-      playerId,
-      tokenHash: sha256(sessionToken),
+      playerId: identity.playerId,
       nickname: nickname.value,
       team: this.config.mode === "2v2" ? this.pickTeam() : null,
       isAdmin: false,
@@ -154,25 +152,21 @@ export class RoomManager {
       socketId,
       graceHandle: null,
     };
-    this.sessions.set(playerId, session);
-    this.socketToPlayer.set(socketId, playerId);
+    this.sessions.set(session.playerId, session);
+    this.socketToPlayer.set(socketId, session.playerId);
     this.notify();
-    return { ok: true, playerId, sessionToken };
+    return { ok: true, playerId: session.playerId };
   }
 
-  private reattach(socketId: string, playerId: string, token: string): Outcome<{ playerId: string; sessionToken: string }> {
-    const session = this.sessions.get(playerId);
-    if (!session || !this.tokenMatches(session, token)) {
-      return fail("Sessão inválida ou expirada. Entre na sala novamente.");
-    }
-
+  /** A conta já está na sala: o novo socket assume a vaga e o antigo perde o vínculo. */
+  private takeOver(socketId: string, session: Session): Outcome<{ playerId: string }> {
     if (session.socketId) this.socketToPlayer.delete(session.socketId);
     this.clearGrace(session);
     session.connected = true;
     session.socketId = socketId;
     this.socketToPlayer.set(socketId, session.playerId);
     this.notify();
-    return { ok: true, playerId: session.playerId, sessionToken: token };
+    return { ok: true, playerId: session.playerId };
   }
 
   handleDisconnect(socketId: string): void {
@@ -313,12 +307,40 @@ export class RoomManager {
     if (this.phase !== "LOBBY") return fail("A partida já está em andamento.");
 
     const online = [...this.sessions.values()].filter((s) => s.connected);
-    if (online.length < 2) return fail("São necessários pelo menos 2 jogadores conectados.");
-
     const notReady = online.filter((s) => !s.isReady);
-    if (notReady.length > 0) {
+    if (notReady.length > 0 && online.length >= 2) {
       return fail(`Aguardando ficar pronto: ${notReady.map((s) => s.nickname).join(", ")}.`);
     }
+
+    const valid = this.validateTeamsAndCount(online);
+    if (!valid.ok) return valid;
+
+    this.phase = "PLAYING";
+    this.notify();
+    return { ok: true };
+  }
+
+  /**
+   * Revanche rápida: FINISHED -> PLAYING com os mesmos jogadores e configuração.
+   * Não pede "pronto" de novo (o fim da partida zera o pronto), mas mantém as regras de quantidade e times.
+   */
+  rematch(socketId: string): Outcome {
+    const found = this.adminFor(socketId);
+    if (!found.ok) return found;
+    if (this.phase !== "FINISHED") return fail("A revanche só está disponível depois do fim da partida.");
+
+    const online = [...this.sessions.values()].filter((s) => s.connected);
+    const valid = this.validateTeamsAndCount(online);
+    if (!valid.ok) return valid;
+
+    this.phase = "PLAYING";
+    this.notify();
+    return { ok: true };
+  }
+
+  /** Regras mínimas para começar: 2 conectados e, no 2v2, pelo menos 1 de cada time conectado. */
+  private validateTeamsAndCount(online: readonly Session[]): Outcome {
+    if (online.length < 2) return fail("São necessários pelo menos 2 jogadores conectados.");
 
     if (this.config.mode === "2v2") {
       for (const team of ["RED", "BLUE"] as const) {
@@ -327,9 +349,6 @@ export class RoomManager {
         }
       }
     }
-
-    this.phase = "PLAYING";
-    this.notify();
     return { ok: true };
   }
 
@@ -392,10 +411,6 @@ export class RoomManager {
 
   private requireLobby(): string | null {
     return this.phase === "LOBBY" ? null : "Esta ação só é permitida no lobby.";
-  }
-
-  private tokenMatches(session: Session, token: string): boolean {
-    return timingSafeEqual(sha256(token), session.tokenHash);
   }
 
   private nicknameTaken(nickname: string): boolean {

@@ -32,7 +32,6 @@ interface Seat {
   nickname: string;
   socketId: string;
   playerId: string;
-  token: string;
 }
 
 /** Partida pronta com relógio falso. Ana é sempre o admin (s0) e começa na 2v2 (RED). */
@@ -50,12 +49,12 @@ function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "mead
 
   nicknames.forEach((nickname, i) => {
     const socketId = `s${i}`;
-    const joined = must(room.join(socketId, { nickname }));
+    const joined = must(room.join(socketId, { playerId: "acc-" + socketId, nickname: nickname }));
     if (i === 0) {
       must(room.authenticateAdmin(socketId, PASSWORD, "test-ip"));
       must(room.updateConfig(socketId, { mode, mapId }));
     }
-    seats.push({ nickname, socketId, playerId: joined.playerId, token: joined.sessionToken });
+    seats.push({ nickname, socketId, playerId: joined.playerId });
   });
   for (const seat of seats) must(room.setReady(seat.socketId, true));
   must(room.startMatch("s0"));
@@ -94,6 +93,7 @@ function mkPlayer(id: string, team: MatchPlayerState["team"], alive: boolean): M
     y: 0,
     facing: "right",
     aimAngle: 45,
+    slopeAngle: 0,
     hp: alive ? 100 : 0,
     maxHp: 100,
     alive,
@@ -227,7 +227,7 @@ describe("ações do turno", () => {
     room.handleDisconnect(seat.socketId);
     match.sync(room.getState());
     clock.advance(2_000);
-    must(room.join("s9", { nickname: seat.nickname, playerId: seat.playerId, sessionToken: seat.token }));
+    must(room.join("s9", { playerId: seat.playerId, nickname: seat.nickname }));
     match.sync(room.getState());
 
     clock.advance(17_999);
@@ -295,7 +295,7 @@ describe("vitória", () => {
     match.sync(room.getState());
     assert.equal(room.getState().phase, "FINISHED");
     assert.equal(match.isActive(), true, "a partida ainda existe para mostrar o resultado");
-    assert.match(errorText(room.join("s8", { nickname: "Caio" })), /Partida em andamento/);
+    assert.match(errorText(room.join("s8", { playerId: "acc-s8", nickname: "Caio" })), /Partida em andamento/);
 
     must(room.returnToLobby("s0"));
     match.sync(room.getState());

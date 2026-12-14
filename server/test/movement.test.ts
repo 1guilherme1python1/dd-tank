@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { PLAYER_RADIUS, WORLD_HEIGHT, WORLD_WIDTH, settlePlayerY, stepPlayerHorizontal } from "@ddtank/shared";
+import {
+  MAX_TERRAIN_SLOPE_DEG,
+  PLAYER_RADIUS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  clampAimToBounds,
+  computeTerrainSlopeDeg,
+  findSurfaceY,
+  generateTerrainMask,
+  getAimAngleBounds,
+  settlePlayerY,
+  stepPlayerHorizontal,
+  type Facing,
+} from "@ddtank/shared";
 
 const R = PLAYER_RADIUS;
 
@@ -79,5 +92,231 @@ describe("stepPlayerHorizontal", () => {
     fill(mask, 500, WORLD_HEIGHT - 1);
 
     assert.equal(stepPlayerHorizontal(mask, R, 481, "left").moved, false);
+  });
+});
+
+/** Chão com uma superfície por coluna: surface(x) é a primeira linha sólida. */
+function surfaceMask(surface: (x: number) => number): Uint8Array {
+  const mask = new Uint8Array(WORLD_WIDTH * WORLD_HEIGHT);
+  for (let x = 0; x < WORLD_WIDTH; x++) {
+    for (let y = surface(x); y < WORLD_HEIGHT; y++) mask[y * WORLD_WIDTH + x] = 1;
+  }
+  return mask;
+}
+
+// Centro em (300, 481): os pés ficam em 499, logo acima da superfície de referência em 500.
+const CENTER = { x: 300, y: 481 };
+
+describe("inclinação do terreno", () => {
+  it("terreno plano: inclinação 0 e cone padrão", () => {
+    const mask = surfaceMask(() => 500);
+    assert.equal(computeTerrainSlopeDeg(mask, CENTER.x, CENTER.y), 0);
+    assert.deepEqual(getAimAngleBounds("right", 0), { min: -20, max: 85 });
+    assert.deepEqual(getAimAngleBounds("left", 0), { min: -20, max: 85 });
+  });
+
+  it("chão que desce para a direita dá sinal positivo (26,6°)", () => {
+    const mask = surfaceMask((x) => Math.round(500 + 0.5 * (x - 300)));
+    assert.equal(computeTerrainSlopeDeg(mask, CENTER.x, CENTER.y), 26.6);
+  });
+
+  it("chão que sobe para a direita dá sinal negativo (-26,6°)", () => {
+    const mask = surfaceMask((x) => Math.round(500 - 0.5 * (x - 300)));
+    assert.equal(computeTerrainSlopeDeg(mask, CENTER.x, CENTER.y), -26.6);
+  });
+
+  it("cratera íngreme é limitada a ±45°", () => {
+    const up = surfaceMask((x) => (x < 300 ? 485 : 515));
+    assert.equal(computeTerrainSlopeDeg(up, CENTER.x, CENTER.y), 45);
+    const down = surfaceMask((x) => (x < 300 ? 515 : 485));
+    assert.equal(computeTerrainSlopeDeg(down, CENTER.x, CENTER.y), -45);
+  });
+
+  it("borda sem chão do lado direito usa os pés como referência", () => {
+    const mask = new Uint8Array(WORLD_WIDTH * WORLD_HEIGHT);
+    for (let x = 0; x < 305; x++) for (let y = 500; y < WORLD_HEIGHT; y++) mask[y * WORLD_WIDTH + x] = 1;
+    // Lado esquerdo tem chão em 500; o direito é abismo, então vale o pé em 499: atan2(-1, 20) ≈ -2,9°.
+    assert.equal(computeTerrainSlopeDeg(mask, CENTER.x, CENTER.y), -2.9);
+  });
+
+  it("sem chão nenhum na janela devolve 0", () => {
+    assert.equal(computeTerrainSlopeDeg(new Uint8Array(WORLD_WIDTH * WORLD_HEIGHT), CENTER.x, CENTER.y), 0);
+  });
+
+  it("o cone desloca pela inclinação no sentido em que o personagem olha", () => {
+    // Olhando morro acima: o cone sobe; morro abaixo: desce. A janela para em [-15, 90] no topo.
+    assert.deepEqual(getAimAngleBounds("right", -20), { min: -15, max: 90 });
+    assert.deepEqual(getAimAngleBounds("right", 20), { min: -40, max: 65 });
+    assert.deepEqual(getAimAngleBounds("left", 20), { min: -15, max: 90 });
+  });
+
+  it("o cone nunca passa dos limites absolutos [-65, 90]", () => {
+    assert.deepEqual(getAimAngleBounds("right", 45), { min: -65, max: 40 });
+    assert.deepEqual(getAimAngleBounds("right", -45), { min: -15, max: 90 });
+  });
+
+  it("o cone tem sempre 105° de largura (min < max, nunca abaixo de 80°) em qualquer inclinação", () => {
+    for (const facing of ["left", "right"] as const) {
+      for (let slope = -MAX_TERRAIN_SLOPE_DEG; slope <= MAX_TERRAIN_SLOPE_DEG; slope += 1) {
+        const b = getAimAngleBounds(facing, slope);
+        assert.ok(b.min < b.max, `min < max falhou em ${facing} ${slope}°`);
+        assert.ok(b.max - b.min >= 80, `cone estreito demais em ${facing} ${slope}°`);
+        assert.ok(b.min >= -65 && b.max <= 90, `cone fora dos limites absolutos em ${facing} ${slope}°`);
+      }
+    }
+  });
+
+  it("clampAimToBounds prende o ângulo ao cone nos dois sentidos", () => {
+    const b = getAimAngleBounds("right", 20);
+    assert.equal(clampAimToBounds(200, b), b.max);
+    assert.equal(clampAimToBounds(-200, b), b.min);
+    assert.equal(clampAimToBounds(10, b), 10);
+  });
+});
+
+/** Anda `calls` vezes na direção dada, parando se bloquear ou cair. */
+function walk(mask: Uint8Array, from: { x: number; y: number }, direction: Facing, calls: number) {
+  let { x, y } = from;
+  let steps = 0;
+  let fellOut = false;
+  for (let i = 0; i < calls; i++) {
+    const s = stepPlayerHorizontal(mask, x, y, direction);
+    if (!s.moved) break;
+    x = s.x;
+    y = s.y;
+    steps++;
+    if (s.fellOut) {
+      fellOut = true;
+      break;
+    }
+  }
+  return { x, y, steps, fellOut };
+}
+
+/** Assenta o personagem em x a partir do alto, como faz ao nascer ou cair. */
+function settledAt(mask: Uint8Array, x: number): { x: number; y: number } {
+  const y = settlePlayerY(mask, x, 0);
+  if (y === null) throw new Error(`sem chão em x=${x}`);
+  return { x, y };
+}
+
+describe("movimento suave sobre o relevo", () => {
+  it("vale côncavo: anda livremente para a esquerda e para a direita", () => {
+    // Fundo em x = 300; os lados sobem 0,6 px por px (cerca de 31°).
+    const mask = surfaceMask((x) => Math.max(0, 500 - Math.round(0.6 * Math.abs(x - 300))));
+    const start = settledAt(mask, 300);
+
+    const right = walk(mask, start, "right", 10);
+    assert.equal(right.steps, 10, "devia andar 10 passos para a direita");
+    assert.equal(right.fellOut, false);
+
+    const left = walk(mask, start, "left", 10);
+    assert.equal(left.steps, 10, "devia andar 10 passos para a esquerda");
+    assert.equal(left.fellOut, false);
+  });
+
+  it("vale real do mapa meadow: anda nos dois sentidos sem travar", () => {
+    const mask = generateTerrainMask("meadow");
+    // Procura um fundo de vale suave: os pontos a 14 px dos dois lados estão 2 a 8 px mais altos.
+    let spot: number | null = null;
+    for (let x = 120; x < WORLD_WIDTH - 120 && spot === null; x++) {
+      const s = findSurfaceY(mask, x, 0);
+      const l = findSurfaceY(mask, x - 14, 0);
+      const r = findSurfaceY(mask, x + 14, 0);
+      if (s === null || l === null || r === null) continue;
+      if (l - s >= -8 && l - s <= -2 && r - s >= -8 && r - s <= -2) spot = x;
+    }
+    assert.ok(spot !== null, "meadow deveria ter um vale suave para o teste");
+
+    const start = settledAt(mask, spot);
+    assert.equal(walk(mask, start, "right", 8).steps, 8, "travou indo para a direita");
+    assert.equal(walk(mask, start, "left", 8).steps, 8, "travou indo para a esquerda");
+  });
+
+  it("sobe uma rampa suave de cerca de 30°", () => {
+    // Plano até x = 300, depois sobe 0,6 px por px para a direita.
+    const mask = surfaceMask((x) => (x < 300 ? 500 : Math.round(500 - 0.6 * (x - 300))));
+    const start = settledAt(mask, 300);
+
+    const up = walk(mask, start, "right", 10);
+    assert.equal(up.steps, 10, "travou na rampa");
+    assert.ok(up.y < start.y, "devia ter subido");
+  });
+
+  it("desce uma rampa suave sem cair", () => {
+    const mask = surfaceMask((x) => (x < 300 ? 500 : Math.round(500 + 0.6 * (x - 300))));
+    const start = settledAt(mask, 300);
+
+    const down = walk(mask, start, "right", 10);
+    assert.equal(down.steps, 10);
+    assert.equal(down.fellOut, false);
+    assert.ok(down.y > start.y, "devia ter descido");
+  });
+
+  it("parede alta (60 px) bloqueia sem atravessar", () => {
+    const mask = surfaceMask(() => 500);
+    for (let y = 440; y < 500; y++) for (let x = 304; x < WORLD_WIDTH; x++) mask[y * WORLD_WIDTH + x] = 1;
+    // Posição explícita no chão, longe o bastante da parede para o corpo não começar sobreposto.
+    const start = { x: 270, y: 481 };
+
+    const res = walk(mask, start, "right", 10);
+    assert.ok(res.x <= 304 - PLAYER_RADIUS, `atravessou a parede: x=${res.x}`);
+    assert.ok(res.x >= start.x, "devia ter andado até a parede");
+  });
+
+  it("teto baixo bloqueia a caminhada", () => {
+    const mask = surfaceMask(() => 500);
+    // Teto logo acima da cabeça (linhas 455 a 470), à frente do personagem.
+    for (let y = 455; y <= 470; y++) for (let x = 304; x < 400; x++) mask[y * WORLD_WIDTH + x] = 1;
+    const start = { x: 270, y: 481 };
+
+    // O teto começa em x = 304; a cabeça encosta nele antes disso e o personagem para.
+    const res = walk(mask, start, "right", 10);
+    assert.ok(res.x < 304, `passou sob o teto: x=${res.x}`);
+  });
+
+  it("sair da borda de uma ilha continua caindo no abismo", () => {
+    const mask = surfaceMask(() => 500);
+    for (let y = 0; y < WORLD_HEIGHT; y++) for (let x = 304; x < WORLD_WIDTH; x++) mask[y * WORLD_WIDTH + x] = 0;
+    const start = settledAt(mask, 300);
+
+    const res = walk(mask, start, "right", 10);
+    assert.equal(res.fellOut, true, "devia cair no abismo");
+  });
+});
+
+describe("regressão: caminhada travada para a frente", () => {
+  it("rampa de 45° (1 px por px) sobe sem travar", () => {
+    const mask = surfaceMask((x) => (x < 300 ? 500 : Math.round(500 - (x - 300))));
+    const start = settledAt(mask, 300);
+
+    const up = walk(mask, start, "right", 40);
+    assert.equal(up.steps, 40, `travou na rampa de 45° em x=${up.x}`);
+    assert.ok(up.y < start.y - 30, "devia ter subido bastante");
+  });
+
+  it("parede de 30 px bloqueia sem ser escalada nem atravessada", () => {
+    const mask = surfaceMask(() => 500);
+    // Parede de 30 px: topo em y = 469, base no chão (500). Mais alta que o degrau de 12 px.
+    fill(mask, 469, 499, 304, WORLD_WIDTH);
+    const start = { x: 270, y: 481 };
+
+    const res = walk(mask, start, "right", 50);
+    assert.ok(res.x <= 304 - PLAYER_RADIUS, `atravessou a parede: x=${res.x}`);
+    assert.ok(res.x >= start.x, "devia ter andado até a parede");
+    assert.equal(res.y, start.y, "não devia ter escalado a parede");
+  });
+
+  it("vale real do meadow: anda do início ao fim da arena nos dois sentidos", () => {
+    const mask = generateTerrainMask("meadow");
+    const start = settledAt(mask, 120);
+
+    const right = walk(mask, start, "right", 2000);
+    assert.equal(right.fellOut, false);
+    assert.ok(right.x >= 1450, `travou indo para a direita em x=${right.x}`);
+
+    const left = walk(mask, { x: right.x, y: right.y }, "left", 2000);
+    assert.equal(left.fellOut, false);
+    assert.ok(left.x <= 150, `travou indo para a esquerda em x=${left.x}`);
   });
 });

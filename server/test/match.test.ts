@@ -48,8 +48,7 @@ function errorText(result: Outcome): string {
 
 interface Seat {
   socketId: string;
-  playerId: string;
-  token: string;
+  playerId: string;
 }
 
 /**
@@ -63,12 +62,12 @@ function startedRoom(nicknames: string[], mode: GameMode = "2v2", mapId: MapId =
 
   nicknames.forEach((nick, i) => {
     const socketId = `s${i}`;
-    const joined = must(room.join(socketId, { nickname: nick }));
+    const joined = must(room.join(socketId, { playerId: "acc-" + socketId, nickname: nick }));
     if (i === 0) {
       must(room.authenticateAdmin(socketId, PASSWORD, "test-ip"));
       must(room.updateConfig(socketId, { mode, mapId }));
     }
-    seats.set(nick, { socketId, playerId: joined.playerId, token: joined.sessionToken });
+    seats.set(nick, { socketId, playerId: joined.playerId });
   });
 
   for (const seat of seats.values()) must(room.setReady(seat.socketId, true));
@@ -223,7 +222,7 @@ describe("match:debugCrater", () => {
     assert.equal(room.requireAdminPlaying("s0").ok, true);
 
     const lobby = makeRoom();
-    must(lobby.join("s0", { nickname: "Ana" }));
+    must(lobby.join("s0", { playerId: "acc-s0", nickname: "Ana" }));
     must(lobby.authenticateAdmin("s0", PASSWORD, "test-ip"));
     assert.match(errorText(lobby.requireAdminPlaying("s0")), /durante a partida/);
   });
@@ -278,7 +277,7 @@ describe("sincronização e reconexão da partida", () => {
     match.sync(room.getState());
     assert.equal(match.getState()?.players.find((p) => p.playerId === beto.playerId)?.connected, false);
 
-    must(room.join("s9", { nickname: "Beto", playerId: beto.playerId, sessionToken: beto.token }));
+    must(room.join("s9", { playerId: beto.playerId, nickname: "Beto" }));
     match.sync(room.getState());
 
     const state = match.getState();

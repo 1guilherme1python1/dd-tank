@@ -1,28 +1,102 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AVAILABLE_MAPS,
-  MAX_AIM_ANGLE,
   MAX_MOVE_ENERGY,
-  MIN_AIM_ANGLE,
+  getAimAngleBounds,
+  type Facing,
+  type ItemId,
   type MatchWinner,
   type Player,
   type RoomState,
   type TeamColor,
 } from "@ddtank/shared";
+import { rematchBlockReason } from "../lib/roomRules";
+import {
+  playAimTick,
+  playCountdownTick,
+  playFootstep,
+  playItemToggle,
+  playMatchEnd,
+  playMatchStart,
+  playYourTurn,
+  type MatchOutcome,
+} from "../lib/soundEngine";
 import { useTurnControls } from "../lib/useTurnControls";
 import { usePowerCharge } from "../lib/usePowerCharge";
 import type { MatchActions, MatchSnapshot } from "../lib/useMatchState";
 import type { ShotDirector } from "../lib/shotDirector";
-import { Button, Card } from "./ui";
+import { GameButton, PixelButton, Plaque } from "./gameTheme";
+import AngleDial from "./AngleDial";
+import ItemSlot from "./ItemSlot";
+import { UiIcon } from "./ItemIcon";
+import MiniMap from "./MiniMap";
+import PixelPortrait from "./PixelPortrait";
 import PowerBar from "./PowerBar";
+import Scoreboard from "./Scoreboard";
+import SoundControl from "./SoundControl";
 import TerrainCanvas from "./TerrainCanvas";
 
 const TEAM_NAME: Record<TeamColor, string> = { RED: "Time Vermelho", BLUE: "Time Azul" };
+const TEAM_TAG: Record<TeamColor, { label: string; color: string }> = {
+  RED: { label: "RED", color: "#be123c" },
+  BLUE: { label: "BLUE", color: "#0369a1" },
+};
+
+/** Sombra de contorno em 8 direções, sem blur: deixa o número do cronômetro bem grosso. */
+const THICK_OUTLINE =
+  "3px 0 0 #1a0c06, -3px 0 0 #1a0c06, 0 3px 0 #1a0c06, 0 -3px 0 #1a0c06, 3px 3px 0 #1a0c06, -3px -3px 0 #1a0c06, 3px -3px 0 #1a0c06, -3px 3px 0 #1a0c06";
+
+/** Preenchimento de HP em degraus de cor: verde, amarelo e vermelho. */
+function hpFill(ratio: number): string {
+  if (ratio > 0.5) return "linear-gradient(180deg, #bbf7d0 0%, #22c55e 45%, #15803d 100%)";
+  if (ratio > 0.25) return "linear-gradient(180deg, #fef9c3 0%, #facc15 45%, #a16207 100%)";
+  return "linear-gradient(180deg, #fecaca 0%, #ef4444 45%, #991b1b 100%)";
+}
 
 function winnerText(winner: MatchWinner): string {
   if (winner.type === "TEAM") return `${TEAM_NAME[winner.team]} venceu!`;
   if (winner.type === "PLAYER") return `${winner.nickname} venceu!`;
   return "Empate!";
+}
+
+function Trophy() {
+  return (
+    <svg width="84" height="84" viewBox="0 0 64 64" aria-hidden="true" shapeRendering="crispEdges">
+      <path d="M18 8h28v14c0 8-6 14-14 14s-14-6-14-14z" fill="#fbbf24" stroke="#7c4a03" strokeWidth="2" />
+      <path d="M18 12H8c0 8 4 12 11 12M46 12h10c0 8-4 12-11 12" fill="none" stroke="#c8963e" strokeWidth="3" />
+      <rect x="28" y="36" width="8" height="10" fill="#c8963e" stroke="#7c4a03" strokeWidth="2" />
+      <rect x="18" y="46" width="28" height="8" rx="2" fill="#a16207" stroke="#7c4a03" strokeWidth="2" />
+      <path d="M26 14l3 6 6 1-4 4 1 6-6-3-6 3 1-6-4-4 6-1z" fill="#fff7df" />
+    </svg>
+  );
+}
+
+/** Barra de energia ou HP em pixel art: rótulo em Silkscreen e valor dentro do trilho. */
+function ThinBar({ label, value, max, fill }: { label: string; value: number; max: number; fill: string }) {
+  const ratio = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="pixel-label pixel-outline text-[13px] uppercase tracking-wide text-amber-100">{label}</span>
+      <div className="pixel-bar-track h-[18px] w-full">
+        <div className="pixel-bar-fill" style={{ width: `${ratio * 100}%`, background: fill }} />
+        <span className="pixel-font absolute inset-0 flex items-center justify-center text-[8px] text-white pixel-outline">
+          {value}/{max}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** Slot bloqueado: cadeado pixel art em moldura de latão apagada. */
+function LockedSlot() {
+  return (
+    <div
+      aria-hidden="true"
+      className="flex h-[48px] w-[48px] items-center justify-center border-2 border-dashed border-[#7a4a10] bg-[#1a0d07] opacity-80"
+    >
+      <UiIcon kind="lock" size={24} />
+    </div>
+  );
 }
 
 interface Props {
@@ -32,14 +106,34 @@ interface Props {
   actions: MatchActions;
   effects: ShotDirector;
   onReturnToLobby(): void;
+  onRematch(): void;
   onLeave(): void;
 }
 
-/** Arena da partida: HUD de turno, canvas do mapa, controles do turno e admin. */
-export default function GameArena({ room, me, snapshot, actions, effects, onReturnToLobby, onLeave }: Props) {
+/**
+ * Arena em palco 16:9: o canvas ocupa tudo e o HUD flutua por cima, em três zonas no topo
+ * (jogador e status, vento e relógio, minimapa e itens) e uma faixa de comando embaixo.
+ */
+export default function GameArena({
+  room,
+  me,
+  snapshot,
+  actions,
+  effects,
+  onReturnToLobby,
+  onRematch,
+  onLeave,
+}: Props) {
   const { state, layer, clockOffset } = snapshot;
   const [error, setError] = useState<string | null>(null);
-  const [lastPower, setLastPower] = useState<number | null>(null);
+  // Pino e número da barra: só o último tiro do PRÓPRIO jogador. Tiros dos outros são ignorados aqui.
+  const [myLastPower, setMyLastPower] = useState<number | null>(null);
+  const lastShot = snapshot.lastShot ?? null;
+  useEffect(() => {
+    if (lastShot && lastShot.shooterId === me.id) setMyLastPower(lastShot.power);
+  }, [lastShot, me.id]);
+  const [previousName, setPreviousName] = useState<string | null>(null);
+  const activeNameRef = useRef<string | null>(null);
   // Relógio da tela para o cronômetro. Atualiza a cada 250 ms.
   const [now, setNow] = useState(() => Date.now());
 
@@ -57,16 +151,75 @@ export default function GameArena({ room, me, snapshot, actions, effects, onRetu
 
   const remainingSec = Math.max(0, Math.ceil((state.turnEndsAt - (now + clockOffset)) / 1000));
   const urgent = aiming && remainingSec <= 5;
-  const aliveCount = state.players.filter((p) => p.alive).length;
-  const modeLabel = room.config.mode === "ffa" ? "FFA (Todos contra Todos)" : "2v2";
+  const others = state.players.filter((p) => p.playerId !== me.id);
 
+  // Sons das ações: tocam só quando o servidor aceita.
+  const moveAction = (direction: Facing) =>
+    actions.move(direction).then((message) => {
+      if (!message) playFootstep();
+      return message;
+    });
+  const aimAction = (angle: number) =>
+    actions.aim(angle).then((message) => {
+      if (!message) playAimTick();
+      return message;
+    });
+  const itemAction = (id: ItemId) => {
+    const wasArmed = myPlayer?.armedItems.includes(id) ?? false;
+    return actions.toggleItem(id).then((message) => {
+      // Kit Médico tem som próprio, tocado quando a cura chega pelo servidor.
+      if (!message && id !== "heal") playItemToggle(!wasArmed);
+      return message;
+    });
+  };
+
+  // Avisos de turno: começo da sua vez, últimos 5 s do relógio, início e fim de partida.
+  useEffect(() => {
+    if (myTurn) playYourTurn();
+  }, [myTurn]);
+
+  useEffect(() => {
+    if (aiming && remainingSec > 0 && remainingSec <= 5) playCountdownTick(remainingSec <= 2);
+  }, [aiming, remainingSec]);
+
+  const startingMatch = state.turnNumber === 1 && aiming;
+  useEffect(() => {
+    if (startingMatch) playMatchStart();
+  }, [startingMatch]);
+
+  // Quem jogou no turno anterior, para a linha "Anterior: X • Turno de Y".
+  const activeName = active?.nickname ?? null;
+  useEffect(() => {
+    if (activeNameRef.current !== null && activeNameRef.current !== activeName) {
+      setPreviousName(activeNameRef.current);
+    }
+    activeNameRef.current = activeName;
+  }, [activeName]);
+
+  const winnerType = state.winner?.type ?? null;
+  useEffect(() => {
+    if (winnerType === null || !state.winner) return;
+    const w = state.winner;
+    const outcome: MatchOutcome =
+      w.type === "DRAW"
+        ? "draw"
+        : (w.type === "PLAYER" && w.playerId === me.id) || (w.type === "TEAM" && myPlayer?.team === w.team)
+          ? "win"
+          : "loss";
+    playMatchEnd(outcome);
+  }, [winnerType]);
+
+  const aimBounds = getAimAngleBounds(myPlayer?.facing ?? "right", myPlayer?.slopeAngle ?? 0);
   const controls = useTurnControls({
     enabled: controlsEnabled,
     aimAngle: myPlayer?.aimAngle ?? 45,
-    move: actions.move,
-    aim: actions.aim,
+    aimBounds,
+    move: moveAction,
+    aim: aimAction,
     pass: actions.passTurn,
+    toggleItem: itemAction,
     onAimHold: actions.setAimHold,
+    onLocalAim: actions.setLocalAim,
     onError: setError,
   });
 
@@ -74,7 +227,7 @@ export default function GameArena({ room, me, snapshot, actions, effects, onRetu
     enabled: controlsEnabled,
     getAimAngle: controls.getAimAngle,
     fire: actions.fire,
-    onFired: setLastPower,
+    onFired: () => undefined,
     onError: setError,
   });
 
@@ -83,69 +236,58 @@ export default function GameArena({ room, me, snapshot, actions, effects, onRetu
     setError(message);
   };
 
-  const adjustAim = (delta: number) => {
-    if (!myPlayer) return;
-    const next = Math.min(MAX_AIM_ANGLE, Math.max(MIN_AIM_ANGLE, myPlayer.aimAngle + delta));
-    void run(actions.aim(next));
-  };
+  // Vento: seta para o lado que empurra, o módulo é a força. 0 = parado.
+  const wind = state.wind;
+  const windDisabled = !room.config.windEnabled;
+  const windText = windDisabled ? "—" : wind === 0 ? "0" : wind < 0 ? `← ${-wind}` : `${wind} →`;
 
-  const windText = !room.config.windEnabled
-    ? "Sem vento"
-    : state.wind === 0
-      ? "Vento calmo"
-      : `${state.wind > 0 ? "→" : "←"} ${Math.abs(state.wind)}`;
-
-  const phaseText = aiming
-    ? myTurn
-      ? "Seu turno!"
-      : `Turno de ${active?.nickname ?? "—"}`
+  const turnLine = aiming
+    ? `Anterior: ${previousName ?? "—"} • ${myTurn ? "Seu turno!" : `Turno de ${activeName ?? "—"}`}`
     : state.turnPhase === "RESOLVING"
       ? "Disparo em andamento..."
       : "Partida encerrada";
 
-  return (
-    <div className="flex flex-col gap-4">
-      <Card title={`Arena · ${map?.name ?? state.mapId}`} right={<span className="text-xs text-slate-400">{modeLabel}</span>}>
-        <div className="flex flex-wrap items-center justify-between gap-4 text-sm">
-          <div className="flex flex-col gap-1">
-            <p className={`text-lg font-bold ${myTurn ? "text-emerald-300" : "text-slate-100"}`}>{phaseText}</p>
-            <p className="text-xs text-slate-400">
-              Turno {state.turnNumber} · Vivos {aliveCount}/{state.players.length}
-            </p>
-          </div>
-          <div className="flex items-center gap-6">
-            <div className="text-right">
-              <p className="text-xs uppercase tracking-wider text-slate-500">Vento</p>
-              <p className="font-mono text-slate-200">{windText}</p>
-            </div>
-            <div className="text-right">
-              <p className="text-xs uppercase tracking-wider text-slate-500">Tempo</p>
-              <p className={`font-mono text-2xl font-bold ${urgent ? "animate-pulse text-rose-400" : "text-slate-100"}`}>
-                {aiming ? `${remainingSec}s` : "—"}
-              </p>
-            </div>
-          </div>
-        </div>
-        <ul className="mt-4 flex flex-wrap gap-2">
-          {state.players.map((p) => (
-            <li
-              key={p.playerId}
-              className={`flex items-center gap-2 rounded-lg border border-slate-800 px-2.5 py-1 text-xs ${
-                p.alive ? "bg-slate-800/60 text-slate-200" : "bg-slate-900 text-slate-500 line-through"
-              }`}
-            >
-              <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: p.color }} />
-              <span className={p.playerId === me.id ? "font-bold text-yellow-300" : ""}>{p.nickname}</span>
-              <span className="font-mono text-slate-400">
-                {p.hp}/{p.maxHp}
-              </span>
-              {!p.connected && <span className="text-amber-300">(reconectando)</span>}
-            </li>
-          ))}
-        </ul>
-      </Card>
+  const toggleItem = (id: ItemId) => void run(itemAction(id));
+  const myStats = state.stats.find((s) => s.playerId === me.id) ?? null;
+  const rematchReason = rematchBlockReason(room);
+  const items = myPlayer?.items ?? { double_shot: 0, damage_boost: 0, teleport: 0, heal: 0 };
+  const armed = myPlayer?.armedItems ?? [];
+  const healedThisTurn = myPlayer?.healedThisTurn ?? false;
+  const hp = myPlayer?.hp ?? 0;
+  const maxHp = myPlayer?.maxHp ?? 0;
+  const itemUsable = (id: ItemId) =>
+    id === "heal" ? items.heal > 0 && !healedThisTurn && hp < maxHp : items[id] > 0;
+  const itemSlot = (id: ItemId, size: "sm" | "md") => (
+    <ItemSlot
+      key={id}
+      id={id}
+      count={items[id]}
+      armed={armed.includes(id)}
+      usable={itemUsable(id)}
+      disabled={!controlsEnabled}
+      onToggle={() => toggleItem(id)}
+      size={size}
+    />
+  );
 
-      <div className="relative flex justify-center">
+  // No FFA não há time: o retrato usa o sprite de acordo com a posição, como na arena.
+  const myIndex = state.players.findIndex((p) => p.playerId === me.id);
+  const portraitTeam: TeamColor | null =
+    room.config.mode === "ffa" ? (myIndex % 2 === 1 ? "BLUE" : "RED") : (myPlayer?.team ?? null);
+  const teamTag =
+    room.config.mode === "ffa"
+      ? { label: "FFA", color: "#b45309" }
+      : myPlayer?.team
+        ? TEAM_TAG[myPlayer.team]
+        : null;
+
+  const myHpRatio = maxHp > 0 ? Math.max(0, hp / maxHp) : 0;
+
+  return (
+    // Palco 16:9 que cabe na janela inteira: nunca gera rolagem vertical.
+    <div className="relative aspect-video w-[min(100vw,calc(100vh*16/9),1440px)] overflow-hidden bg-[#140a05] text-amber-50 select-none">
+      {/* Mapa preenchendo o palco */}
+      <div className="absolute inset-0">
         <TerrainCanvas
           state={state}
           layer={layer}
@@ -153,101 +295,248 @@ export default function GameArena({ room, me, snapshot, actions, effects, onRetu
           clockOffset={clockOffset}
           effects={effects}
         />
+      </div>
 
-        {state.winner && (
-          <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-slate-950/70 p-6">
-            <div className="flex max-w-md flex-col items-center gap-4 rounded-2xl border border-amber-400/40 bg-slate-900 p-8 text-center shadow-2xl">
-              <p className="text-xs font-bold uppercase tracking-[0.3em] text-amber-300">Fim de partida</p>
-              <p className="text-3xl font-extrabold text-slate-50">{winnerText(state.winner)}</p>
-              {me.isAdmin ? (
-                <Button onClick={onReturnToLobby}>Voltar ao Lobby</Button>
-              ) : (
-                <p className="text-sm text-slate-400">Aguardando o administrador voltar ao lobby...</p>
-              )}
+      {/* Topo esquerdo: retrato do jogador, nome, HP e os demais jogadores */}
+      <div className="pointer-events-none absolute left-3 top-3 z-10 flex w-[220px] flex-col gap-2">
+        <div className="pixel-panel pointer-events-auto flex items-center gap-2 p-2">
+          <PixelPortrait team={portraitTeam} color={myPlayer?.color ?? "#fbbf24"} size={52} />
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <p className="pixel-font pixel-outline truncate text-[10px] text-yellow-300">{me.nickname}</p>
+            {teamTag && (
+              <span
+                className="pixel-label self-start border-2 border-[#1b0d06] px-1 text-[12px] leading-tight text-white"
+                style={{ background: teamTag.color }}
+              >
+                {teamTag.label}
+              </span>
+            )}
+            <div className="pixel-bar-track h-[12px] w-full">
+              <div className="pixel-bar-fill" style={{ width: `${myHpRatio * 100}%`, background: hpFill(myHpRatio) }} />
             </div>
           </div>
+        </div>
+        {others.length > 0 && (
+          <ul className="pointer-events-auto flex flex-col gap-1">
+            {others.map((p) => {
+              const ratio = p.maxHp > 0 ? Math.max(0, p.hp / p.maxHp) : 0;
+              return (
+                <li
+                  key={p.playerId}
+                  className={`pixel-panel-soft flex items-center gap-1.5 px-1.5 py-1 ${p.alive ? "" : "opacity-60"}`}
+                >
+                  <span
+                    className="h-2 w-2 shrink-0 border border-[#1a0d06]"
+                    style={{ backgroundColor: p.color, width: 8, height: 8 }}
+                  />
+                  <span className={`pixel-label w-20 truncate text-[13px] text-amber-50 ${p.alive ? "" : "line-through"}`}>
+                    {p.nickname}
+                  </span>
+                  <span className="pixel-bar-track h-[6px] w-14 shrink-0">
+                    <span className="pixel-bar-fill" style={{ width: `${ratio * 100}%`, background: hpFill(ratio) }} />
+                  </span>
+                  {!p.connected && <span className="pixel-label text-[12px] text-amber-300">off</span>}
+                </li>
+              );
+            })}
+          </ul>
         )}
       </div>
 
-      {controlsEnabled && (
-        <Card title="Seu turno">
-          <div className="flex flex-wrap items-center gap-6">
-            <div className="flex items-center gap-2">
-              <span className="text-xs uppercase tracking-wider text-slate-500">Ângulo</span>
-              <Button variant="ghost" onClick={() => adjustAim(-1)} aria-label="Diminuir ângulo">
-                −
-              </Button>
-              <span className="w-14 text-center font-mono text-lg text-slate-100">{myPlayer?.aimAngle}°</span>
-              <Button variant="ghost" onClick={() => adjustAim(1)} aria-label="Aumentar ângulo">
-                +
-              </Button>
-            </div>
-            <div className="flex min-w-[220px] flex-1 flex-col gap-1">
-              <span className="text-xs uppercase tracking-wider text-slate-500">
-                Energia de movimento {myPlayer?.moveEnergy}/{MAX_MOVE_ENERGY}
-              </span>
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className="h-full bg-emerald-500 transition-all"
-                  style={{ width: `${((myPlayer?.moveEnergy ?? 0) / MAX_MOVE_ENERGY) * 100}%` }}
-                />
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="ghost" onClick={() => void run(actions.move("left"))}>
-                ← Mover
-              </Button>
-              <Button variant="ghost" onClick={() => void run(actions.move("right"))}>
-                Mover →
-              </Button>
-              <Button onClick={() => void run(actions.passTurn())}>Passar Turno (P)</Button>
-            </div>
+      {/* Topo central: escudo do vento, linha de turno, cronômetro e PASS */}
+      <div className="pointer-events-none absolute left-1/2 top-3 z-10 flex -translate-x-1/2 flex-col items-center gap-1">
+        <div className="relative flex h-[60px] w-[150px] items-center justify-center">
+          <svg viewBox="0 0 150 60" className="absolute inset-0 h-full w-full" aria-hidden="true" shapeRendering="crispEdges">
+            <polygon points="4,4 146,4 146,40 124,56 26,56 4,40" fill="#1a0d06" />
+            <polygon points="7,7 143,7 143,39 122,53 28,53 7,39" fill="#c98a3b" />
+            <polygon points="10,10 140,10 140,38 120,50 30,50 10,38" fill="#3b2012" />
+            <rect x="12" y="11" width="126" height="2" fill="#f6d27a" opacity="0.7" />
+          </svg>
+          <div className="relative flex items-center gap-1.5" aria-label={`Vento ${windText}`}>
+            {!windDisabled && wind < 0 && <UiIcon kind="arrow-left" size={20} />}
+            <span className="pixel-font text-[16px] text-amber-50" style={{ textShadow: "2px 2px 0 #1a0c06" }}>
+              {windDisabled || wind === 0 ? windText : Math.abs(wind)}
+            </span>
+            {!windDisabled && wind > 0 && <UiIcon kind="arrow-right" size={20} />}
           </div>
+        </div>
+        <p className="pixel-label pixel-panel-soft whitespace-nowrap px-3 py-0.5 text-[13px] text-amber-100">{turnLine}</p>
+        <span
+          className={`pixel-font text-[34px] leading-none ${urgent ? "pixel-urgent" : "text-amber-100"}`}
+          style={{ textShadow: THICK_OUTLINE }}
+        >
+          {aiming ? remainingSec : 0}
+        </span>
+        <div className="pointer-events-auto">
+          <PixelButton
+            tone="royal"
+            small
+            disabled={!controlsEnabled}
+            onClick={() => void run(actions.passTurn())}
+            aria-label="Passar a vez (P)"
+          >
+            PASS (P)
+          </PixelButton>
+        </div>
+      </div>
 
-          <div className="mt-4 flex flex-wrap items-end gap-4">
-            <div className="min-w-[220px] flex-1">
-              <PowerBar startedAt={charge.startedAt} lastPower={lastPower} />
+      {/* Topo direito: minimapa em moldura de madeira, controles, itens 1 e 2 e dois slots bloqueados */}
+      <div className="pointer-events-none absolute right-3 top-3 z-10 flex flex-col items-end gap-2">
+        <div className="pixel-panel pointer-events-auto flex flex-col gap-1 p-1.5">
+          <div className="pixel-label flex items-center justify-between gap-3 px-0.5 text-[13px] uppercase text-amber-100">
+            <span className="truncate">{map?.name ?? state.mapId}</span>
+            <span className="pixel-font text-[8px] text-amber-200">T{state.turnNumber}</span>
+          </div>
+          <MiniMap state={state} layer={layer} localPlayerId={me.id} />
+        </div>
+        <div className="pointer-events-auto flex items-center gap-1.5">
+          <SoundControl />
+          {me.isAdmin && (
+            <PixelButton tone="royal" small onClick={onReturnToLobby}>
+              Voltar à Sala
+            </PixelButton>
+          )}
+          <PixelButton tone="ruby" small onClick={onLeave}>
+            Sair
+          </PixelButton>
+        </div>
+        <div className="pointer-events-auto flex flex-col gap-2">
+          {itemSlot("double_shot", "md")}
+          {itemSlot("damage_boost", "md")}
+          <LockedSlot />
+          <LockedSlot />
+        </div>
+      </div>
+
+      {/* Erros de ação, acima da faixa de comando */}
+      {error && (
+        <div className="pointer-events-none absolute bottom-[140px] left-1/2 z-20 -translate-x-1/2">
+          <Plaque className="text-sm text-rose-100">{error}</Plaque>
+        </div>
+      )}
+
+      {/* Faixa de comando inferior: madeira com friso de latão, sem ocupar o palco inteiro */}
+      <div className="pixel-command-bar pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[124px]">
+        {/* Esquerda: transferidor de mira */}
+        <div className="pointer-events-auto absolute bottom-3 left-5">
+          <AngleDial
+            angle={myPlayer?.aimAngle ?? 45}
+            facing={myPlayer?.facing ?? "right"}
+            slopeAngle={myPlayer?.slopeAngle ?? 0}
+          />
+        </div>
+
+        {/* Centro: utilidades 3–4 com movimento, dica e barra de força longa embaixo */}
+        <div className="pointer-events-auto absolute bottom-3 left-[132px] right-[300px] flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            {itemSlot("teleport", "sm")}
+            {itemSlot("heal", "sm")}
+            <div className="ml-1 flex items-center gap-1.5">
+              <PixelButton
+                tone="wood"
+                small
+                disabled={!controlsEnabled}
+                onClick={() => void run(moveAction("left"))}
+                aria-label="Mover para a esquerda"
+              >
+                <UiIcon kind="arrow-left" size={12} />
+              </PixelButton>
+              <PixelButton
+                tone="wood"
+                small
+                disabled={!controlsEnabled}
+                onClick={() => void run(moveAction("right"))}
+                aria-label="Mover para a direita"
+              >
+                <UiIcon kind="arrow-right" size={12} />
+              </PixelButton>
             </div>
-            <Button
-              variant={charge.startedAt !== null ? "success" : "primary"}
+            <p className="pixel-label ml-auto text-right text-[12px] leading-snug text-amber-50/90 pixel-outline">
+              A/D mover · W/S mira · Espaço atirar · P passar · 1–4 itens
+            </p>
+          </div>
+          <PowerBar startedAt={charge.startedAt} myLastPower={myLastPower} />
+        </div>
+
+        {/* Direita: energia, HP e o medalhão de tiro */}
+        <div className="pointer-events-auto absolute bottom-3 right-5 flex items-center gap-3">
+          <div className="flex w-[170px] flex-col gap-1.5">
+            <ThinBar
+              label="Energia"
+              value={myPlayer?.moveEnergy ?? 0}
+              max={MAX_MOVE_ENERGY}
+              fill="linear-gradient(180deg, #cffafe 0%, #22d3ee 45%, #0e7490 100%)"
+            />
+            <ThinBar label="HP" value={hp} max={maxHp} fill={hpFill(myHpRatio)} />
+          </div>
+          <div className="pixel-medal-shadow relative h-[84px] w-[84px] shrink-0">
+            <button
+              type="button"
+              aria-label="Atirar (segure Espaço para carregar a força)"
+              disabled={!controlsEnabled}
               onPointerDown={(event) => {
                 if (event.button === 0) charge.start();
               }}
               onContextMenu={(event) => event.preventDefault()}
-              className="select-none touch-none"
+              className={`pixel-medal relative h-full w-full select-none touch-none transition-transform active:translate-y-[3px] disabled:opacity-40 disabled:grayscale ${
+                charge.startedAt !== null ? "scale-95" : ""
+              }`}
             >
-              Segurar para Atirar
-            </Button>
+              <span className="pixel-medal-rim absolute inset-0" />
+              <span className="pixel-medal-face absolute inset-[5px] flex flex-col items-center justify-center">
+                <span className="pixel-font text-[11px] text-[#3b1d05]" style={{ textShadow: "1px 1px 0 #fff3b0" }}>
+                  ATIRAR
+                </span>
+                <span className="pixel-label text-[12px] text-[#5a2d07]">ESPAÇO</span>
+              </span>
+            </button>
           </div>
-
-          <p className="mt-3 text-xs text-slate-500">
-            Teclas: A/D ou ←/→ movem · W/S ou ↑/↓ ajustam a mira · P passa o turno · segure Espaço para carregar a
-            força e solte para atirar.
-          </p>
-        </Card>
-      )}
-
-      {!controlsEnabled && aiming && (
-        <p className="text-center text-sm text-slate-400">
-          Aguardando {active?.nickname ?? "o próximo jogador"} jogar...
-        </p>
-      )}
-
-      {error && <p className="text-center text-sm text-rose-300">{error}</p>}
-
-      {me.isAdmin && (
-        <Card title="Controles do administrador">
-          <Button variant="ghost" onClick={onReturnToLobby}>
-            Voltar ao Lobby
-          </Button>
-        </Card>
-      )}
-
-      <div className="flex justify-end">
-        <Button variant="danger" onClick={onLeave}>
-          Sair da sala
-        </Button>
+        </div>
       </div>
+
+      {/* Fim de partida */}
+      {state.winner && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center overflow-auto bg-black/65 p-4">
+          <div className="parchment flex w-full max-w-2xl flex-col items-center gap-3 p-6 text-center">
+            <div className="flex items-center gap-4">
+              <Trophy />
+              <div className="flex flex-col items-start">
+                <Plaque className="text-xs uppercase tracking-[0.25em] text-amber-200">Fim de partida</Plaque>
+                <p className="font-display text-3xl font-bold text-[#3b2314]">{winnerText(state.winner)}</p>
+              </div>
+            </div>
+
+            <div className="w-full overflow-hidden rounded-lg border-2 border-[#8a5a2b] bg-[#fffaf0]/70 p-2">
+              <Scoreboard stats={state.stats} mvpPlayerId={state.mvpPlayerId} />
+            </div>
+
+            {myStats && (
+              <p className="text-xs font-semibold text-[#5b3a1f]">
+                Você causou {myStats.damageDealt} de dano · {myStats.kills} abate(s) · {myStats.shotsHit}/
+                {myStats.shotsFired} tiros certeiros
+              </p>
+            )}
+
+            {me.isAdmin ? (
+              <div className="flex flex-col items-center gap-2">
+                <div className="flex flex-wrap justify-center gap-2">
+                  <GameButton tone="gold" onClick={onRematch} disabled={rematchReason !== null} className="text-lg">
+                    REVANCHE!
+                  </GameButton>
+                  <GameButton tone="royal" onClick={onReturnToLobby}>
+                    Voltar à Sala
+                  </GameButton>
+                </div>
+                {rematchReason && (
+                  <p className="text-xs font-semibold text-[#8a3b12]">Revanche indisponível: {rematchReason}</p>
+                )}
+              </div>
+            ) : (
+              <p className="text-sm font-semibold text-[#5b3a1f]">Aguardando o administrador: revanche ou sala...</p>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

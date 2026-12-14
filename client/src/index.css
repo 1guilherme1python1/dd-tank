@@ -1,1 +1,511 @@
 @import "tailwindcss";
+
+/* Arena em pixel art: o canvas é escalado pelo CSS e não pode ser suavizado. */
+.pixel-canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* ---------------------------------------------------------------------------
+ * HUD em pixel art 32-bit: madeira escura e latão dourado. Sem blur e sem cantos suaves.
+ * Fontes: Press Start 2P (títulos e números) e Silkscreen (rótulos); sem internet, cai em monospace.
+ * ------------------------------------------------------------------------- */
+:root {
+  --font-pixel: "Press Start 2P", "Silkscreen", monospace;
+  --font-label: "Silkscreen", "Press Start 2P", monospace;
+  --ink: #1b0d06;
+  --brass: #c98a3b;
+  --brass-hi: #f6d27a;
+  --brass-lo: #7a4a10;
+  --wood-hi: #4a2a16;
+  --wood: #3b2012;
+  --wood-lo: #29150b;
+}
+
+.pixel-font {
+  font-family: var(--font-pixel);
+}
+.pixel-label {
+  font-family: var(--font-label);
+}
+
+/* Texto com contorno e sombra duras de 2px, sem blur. */
+.pixel-text-shadow {
+  text-shadow: 2px 2px 0 #1a0c06;
+}
+.pixel-outline {
+  text-shadow:
+    1px 0 0 #1a0c06,
+    -1px 0 0 #1a0c06,
+    0 1px 0 #1a0c06,
+    0 -1px 0 #1a0c06,
+    2px 2px 0 #1a0c06;
+}
+
+/* Painel de madeira com borda dupla de latão e quatro rebites nos cantos (os rebites simulam o chanfro). */
+.pixel-panel {
+  position: relative;
+  color: #f5e6c4;
+  background-color: var(--wood);
+  background-image:
+    radial-gradient(circle, var(--brass-hi) 0 1px, var(--brass-lo) 1px 2px, transparent 2px),
+    radial-gradient(circle, var(--brass-hi) 0 1px, var(--brass-lo) 1px 2px, transparent 2px),
+    radial-gradient(circle, var(--brass-hi) 0 1px, var(--brass-lo) 1px 2px, transparent 2px),
+    radial-gradient(circle, var(--brass-hi) 0 1px, var(--brass-lo) 1px 2px, transparent 2px),
+    linear-gradient(180deg, var(--wood-hi), var(--wood) 55%, var(--wood-lo));
+  background-size: 6px 6px, 6px 6px, 6px 6px, 6px 6px, auto;
+  background-position: 3px 3px, right 3px top 3px, 3px bottom 3px, right 3px bottom 3px, 0 0;
+  background-repeat: no-repeat;
+  border: 2px solid var(--brass);
+  border-top-color: var(--brass-hi);
+  border-left-color: var(--brass-hi);
+  border-right-color: var(--brass-lo);
+  border-bottom-color: var(--brass-lo);
+  box-shadow:
+    0 0 0 2px var(--ink),
+    inset 0 0 0 2px var(--ink);
+}
+
+/* Painel translúcido para cartões de adversário. */
+.pixel-panel-soft {
+  position: relative;
+  background-color: rgba(42, 23, 9, 0.82);
+  border: 2px solid var(--ink);
+  box-shadow:
+    inset 2px 2px 0 rgba(246, 210, 122, 0.55),
+    inset -2px -2px 0 rgba(122, 74, 16, 0.8);
+}
+
+/* Trilho escavado para barras de progresso. */
+.pixel-bar-track {
+  position: relative;
+  overflow: hidden;
+  background: #1a0d07;
+  border: 2px solid var(--ink);
+  box-shadow:
+    inset 2px 2px 0 #000,
+    inset -2px -2px 0 var(--wood);
+}
+.pixel-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  height: 100%;
+  transition: width 0.25s steps(5, end);
+}
+/* Segmentação em blocos e um brilho de 2px no topo. */
+.pixel-bar-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 7px, rgba(0, 0, 0, 0.35) 7px 8px);
+  pointer-events: none;
+}
+.pixel-bar-fill::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.5);
+  pointer-events: none;
+}
+
+/* Botão arcade: chanfro 3D duro (luz em cima, sombra embaixo) e afunda 2px ao clicar. */
+.pixel-btn {
+  --face: #f6c343;
+  --edge: #b7791f;
+  --text: #2a1709;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-pixel);
+  font-size: 9px;
+  line-height: 1.3;
+  color: var(--text);
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+  background: var(--face);
+  border: 2px solid var(--ink);
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -4px 0 var(--edge),
+    0 4px 0 var(--ink);
+  padding: 7px 10px 8px;
+}
+.pixel-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 0 var(--edge),
+    0 2px 0 var(--ink);
+}
+.pixel-btn:disabled {
+  filter: grayscale(0.6) brightness(0.7);
+  cursor: not-allowed;
+}
+.pixel-btn:focus-visible {
+  outline: 2px solid #fde047;
+  outline-offset: 2px;
+}
+.pixel-btn-royal {
+  --face: #60a5fa;
+  --edge: #1d4ed8;
+  --text: #f8fafc;
+}
+.pixel-btn-ruby {
+  --face: #f87171;
+  --edge: #b91c1c;
+  --text: #fff5f5;
+}
+.pixel-btn-wood {
+  --face: #7a4b26;
+  --edge: #4a2a16;
+  --text: #fde68a;
+}
+.pixel-btn-small {
+  font-size: 8px;
+  padding: 6px 8px 7px;
+}
+
+/* Medalhão octogonal (ATIRAR): dois octógonos aninhados, o de fora é a borda escura. */
+.pixel-medal-shadow {
+  filter: drop-shadow(0 4px 0 var(--ink));
+}
+.pixel-medal-rim,
+.pixel-medal-face {
+  clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);
+}
+.pixel-medal-rim {
+  background: linear-gradient(180deg, var(--brass-hi), var(--brass-lo));
+}
+.pixel-medal-face {
+  background: linear-gradient(180deg, #ffe08a 0%, #f59e0b 60%, #b45309 100%);
+}
+.pixel-medal:active:not(:disabled) .pixel-medal-face {
+  background: linear-gradient(180deg, #f59e0b, #b45309);
+}
+
+/* Slot de item: moldura de latão com bisel, sem cantos suaves. */
+.pixel-slot {
+  position: relative;
+  background: #2a1709;
+  border: 2px solid var(--ink);
+  box-shadow:
+    inset 2px 2px 0 var(--brass-hi),
+    inset -2px -2px 0 var(--brass-lo);
+}
+.pixel-slot:hover:not(:disabled) {
+  background: #3b2012;
+}
+.pixel-slot-armed {
+  animation: pixel-armed 0.8s steps(2, end) infinite;
+}
+
+/* Piscar em degraus: borda dourada do item armado e cronômetro nos últimos 5 s. */
+@keyframes pixel-armed {
+  0%,
+  100% {
+    box-shadow:
+      inset 2px 2px 0 var(--brass-hi),
+      inset -2px -2px 0 var(--brass-lo),
+      0 0 0 3px #fde047;
+  }
+  50% {
+    box-shadow:
+      inset 2px 2px 0 var(--brass-hi),
+      inset -2px -2px 0 var(--brass-lo),
+      0 0 0 3px #f59e0b;
+  }
+}
+@keyframes pixel-urgent {
+  0%,
+  100% {
+    color: #fda4af;
+  }
+  50% {
+    color: #ef4444;
+  }
+}
+.pixel-urgent {
+  animation: pixel-urgent 0.6s steps(2, end) infinite;
+}
+
+/* Faixa de comando inferior: madeira escura com friso de latão no topo e rebites nos cantos. */
+.pixel-command-bar {
+  background-color: #2a170b;
+  background-image:
+    radial-gradient(circle, var(--brass-hi) 0 1px, var(--brass-lo) 1px 2px, transparent 2px),
+    radial-gradient(circle, var(--brass-hi) 0 1px, var(--brass-lo) 1px 2px, transparent 2px),
+    linear-gradient(180deg, var(--wood-hi), var(--wood-lo));
+  background-size: 6px 6px, 6px 6px, auto;
+  background-position: 8px 8px, right 8px top 8px, 0 0;
+  background-repeat: no-repeat;
+  border-top: 4px solid var(--brass);
+  box-shadow:
+    inset 0 2px 0 var(--brass-hi),
+    inset 0 -3px 0 var(--ink);
+}
+
+/* Controle de volume: trilho e pino quadrados. */
+.pixel-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 88px;
+  height: 16px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.pixel-range:focus-visible {
+  outline: 2px solid #fde047;
+}
+.pixel-range::-webkit-slider-runnable-track {
+  height: 6px;
+  background: #1a0d07;
+  border: 2px solid var(--ink);
+}
+.pixel-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 8px;
+  height: 14px;
+  margin-top: -6px;
+  background: var(--brass-hi);
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  box-shadow: inset -2px -2px 0 var(--brass-lo);
+}
+.pixel-range::-moz-range-track {
+  height: 6px;
+  background: #1a0d07;
+  border: 2px solid var(--ink);
+}
+.pixel-range::-moz-range-thumb {
+  width: 8px;
+  height: 14px;
+  background: var(--brass-hi);
+  border: 2px solid var(--ink);
+  border-radius: 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Tema de jogo (estilo DDTank): madeira, bronze/ouro, pergaminho e botões 3D.
+ * Fontes vêm do index.html; sem internet caem nas fontes do sistema.
+ * As classes ficam em @layer components para que os utilitários do Tailwind
+ * (ex.: text-rose-100 numa placa) continuem podendo sobrescrevê-las.
+ * ------------------------------------------------------------------------- */
+
+:root {
+  --font-display: "Fredoka", "Baloo 2", "Trebuchet MS", system-ui, sans-serif;
+  --font-body: "Nunito", "Segoe UI", system-ui, sans-serif;
+}
+
+body {
+  font-family: var(--font-body);
+  background: #140a05;
+}
+
+@layer components {
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  /* Painel de madeira escura com moldura de bronze. */
+  .wood-panel {
+    background: linear-gradient(180deg, #4a2c18 0%, #3b2314 55%, #2c180d 100%);
+    border: 3px solid #6e4421;
+    border-radius: 14px;
+    box-shadow:
+      inset 0 0 0 2px rgba(200, 150, 62, 0.35),
+      inset 0 2px 0 rgba(255, 220, 160, 0.14),
+      0 10px 30px rgba(0, 0, 0, 0.45);
+    color: #f5e6c4;
+  }
+
+  /* Moldura dourada externa (sem border-image, para manter o arredondamento). */
+  .gold-frame {
+    border-radius: 16px;
+    box-shadow:
+      0 0 0 3px #c8963e,
+      0 0 0 5px #6e4421,
+      0 14px 40px rgba(0, 0, 0, 0.55);
+  }
+
+  /* Placa de texto estilo jogo. */
+  .plaque {
+    font-family: var(--font-display);
+    font-weight: 700;
+    color: #fdf3d8;
+    text-shadow: 0 2px 0 #1a0d05;
+    background: linear-gradient(180deg, #6a4324, #3b2314);
+    border: 2px solid #c8963e;
+    border-radius: 10px;
+    box-shadow:
+      inset 0 0 0 2px #24140b,
+      0 4px 12px rgba(0, 0, 0, 0.5);
+    padding: 0.3rem 0.9rem;
+  }
+
+  /* Cartão de pergaminho (cartões de jogador, pedido de apelido). */
+  .parchment {
+    background: radial-gradient(circle at 30% 20%, #fff7e0, #f1dcae 70%, #e2c48a);
+    color: #3b2314;
+    border: 3px solid #8a5a2b;
+    border-radius: 12px;
+    box-shadow:
+      inset 0 0 0 2px #f8edd0,
+      0 8px 20px rgba(0, 0, 0, 0.4);
+  }
+
+  /* Painel de metal/bronze para indicadores (vento, relógio). */
+  .metal-plate {
+    background: linear-gradient(180deg, #8b6b3a, #4b3418);
+    border: 2px solid #e0b25a;
+    border-radius: 12px;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 240, 200, 0.35),
+      0 4px 12px rgba(0, 0, 0, 0.5);
+    color: #fff7df;
+  }
+
+  /* Botão chanfrado 3D: a cor vem de --hi / --lo / --shade (variantes abaixo). */
+  .game-btn {
+    --hi: #ffd66b;
+    --lo: #e8930c;
+    --shade: #9a5a06;
+    position: relative;
+    overflow: hidden;
+    font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #fff;
+    text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+    border: 0;
+    border-radius: 12px;
+    padding: 0.55rem 1.1rem;
+    background: linear-gradient(180deg, var(--hi), var(--lo));
+    box-shadow:
+      0 5px 0 var(--shade),
+      0 8px 16px rgba(0, 0, 0, 0.35);
+    transition: transform 0.08s, box-shadow 0.08s, filter 0.15s;
+    cursor: pointer;
+    user-select: none;
+  }
+  .game-btn::before {
+    content: "";
+    position: absolute;
+    inset: 3px 8px auto 8px;
+    height: 45%;
+    border-radius: 9px 9px 40% 40%;
+    background: linear-gradient(rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0));
+    pointer-events: none;
+  }
+  .game-btn:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+  .game-btn:active:not(:disabled) {
+    transform: translateY(4px);
+    box-shadow:
+      0 1px 0 var(--shade),
+      0 3px 8px rgba(0, 0, 0, 0.35);
+  }
+  .game-btn:disabled {
+    filter: grayscale(0.6) brightness(0.7);
+    cursor: not-allowed;
+  }
+  .game-btn:focus-visible {
+    outline: 3px solid #fde047;
+    outline-offset: 2px;
+  }
+  .game-btn.btn-small {
+    padding: 0.3rem 0.7rem;
+    font-size: 0.85rem;
+    border-radius: 9px;
+  }
+  .game-btn.btn-round {
+    border-radius: 9999px;
+  }
+
+  .btn-gold {
+    --hi: #ffd66b;
+    --lo: #e8930c;
+    --shade: #9a5a06;
+  }
+  .btn-green {
+    --hi: #6ee7a0;
+    --lo: #16a34a;
+    --shade: #0b5d2a;
+  }
+  .btn-ruby {
+    --hi: #fb7185;
+    --lo: #be123c;
+    --shade: #6b0f22;
+  }
+  .btn-royal {
+    --hi: #7db4ff;
+    --lo: #2563eb;
+    --shade: #1e3a8a;
+  }
+
+  /* Opção de um seletor segmentado (modo, mapa, tempo...). */
+  .seg {
+    font-family: var(--font-display);
+    font-weight: 600;
+    color: #e9d3a6;
+    background: #2a1709;
+    border: 2px solid #6e4421;
+    border-radius: 9px;
+    padding: 0.35rem 0.7rem;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+  }
+  .seg:hover:not(:disabled) {
+    background: #3b2314;
+  }
+  .seg-on {
+    color: #2a1709;
+    background: linear-gradient(180deg, #ffe08a, #e8930c);
+    border-color: #fff3c4;
+    box-shadow: 0 0 10px rgba(253, 224, 71, 0.5);
+  }
+  .seg:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+
+  /* Carimbo diagonal "PRONTO!!". */
+  .stamp-ready {
+    display: inline-block;
+    font-family: var(--font-display);
+    font-weight: 900;
+    font-size: 1.35rem;
+    letter-spacing: 0.08em;
+    color: #fff;
+    white-space: nowrap;
+    text-shadow: 0 3px 0 #7f1d1d;
+    background: linear-gradient(135deg, #ff7a1a, #e11d48);
+    border: 5px solid #fff;
+    border-radius: 10px;
+    padding: 0.25rem 0.9rem;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+    transform: rotate(-14deg);
+  }
+
+  /* Praça em tela cheia: a camada interna mantém 16:9 e cobre a janela inteira (como object-cover),
+     então os prédios e o Salão ficam alinhados com a arte em qualquer proporção de tela. */
+  .plaza-stage {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    background: #140a05;
+  }
+  .plaza-world {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100vw, calc(100vh * 16 / 9));
+    height: max(100vh, calc(100vw * 9 / 16));
+    transform: translate(-50%, -50%);
+  }
+}

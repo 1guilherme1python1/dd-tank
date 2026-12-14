@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FireShotPayload } from "@ddtank/shared";
 import { chargePower } from "./power";
+import { startPowerCharge, stopPowerCharge, updatePowerCharge } from "./soundEngine";
 
 interface Options {
   /** Verdadeiro só na vez do jogador local, em fase de mira e vivo. */
@@ -39,13 +40,31 @@ export function usePowerCharge(options: Options): PowerCharge {
     const now = performance.now();
     startRef.current = now;
     setStartedAt(now);
+    startPowerCharge();
   }, []);
 
   const cancel = useCallback(() => {
+    // Sempre silencia o zumbido, mesmo sem carga ativa: cancelar é idempotente.
+    stopPowerCharge();
     if (startRef.current === null) return;
     startRef.current = null;
     setStartedAt(null);
   }, []);
+
+  // Som da carga acompanha a força enquanto o botão/tecla estiver segurado.
+  useEffect(() => {
+    if (startedAt === null) return;
+    let frame = 0;
+    const tick = () => {
+      updatePowerCharge(chargePower(performance.now() - startedAt));
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [startedAt]);
+
+  // Ao desmontar a arena, o zumbido não pode continuar.
+  useEffect(() => () => stopPowerCharge(), []);
 
   const release = useCallback(() => {
     const started = startRef.current;
