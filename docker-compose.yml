@@ -1,0 +1,12 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ddtank
+    env_file:
+      - .env
+    # Mesma porta dentro e fora do container (padrão 3000:3000).
+    ports:
+      - "${PORT:-3000}:${PORT:-3000}"
+    restart: unless-stopped

@@ -1,0 +1,23 @@
+# Dependências e builds locais (a imagem instala e compila o que precisa)
+**/node_modules
+**/dist
+**/build
+**/*.tsbuildinfo
+
+# Segredos: o .env NÃO entra na imagem; ele é injetado via docker-compose (env_file)
+.env
+.env.*
+!.env.example
+
+# Controle de versão, logs e editores
+.git
+.gitignore
+**/*.log
+.vscode
+.idea
+.DS_Store
+
+# Artefatos do próprio Docker
+Dockerfile
+.dockerignore
+docker-compose.yml
