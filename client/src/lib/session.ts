@@ -1,4 +1,4 @@
-import type { AuthUser } from "@ddtank/shared";
+import { avatarOrDefault, type AuthUser } from "@ddtank/shared";
 
 /**
  * Conta guardada em sessionStorage (por aba). Assim é possível abrir 2 a 4 abas no mesmo navegador,
@@ -25,7 +25,8 @@ export function loadAccount(): StoredAccount | null {
       typeof user.username === "string" &&
       typeof user.displayName === "string"
     ) {
-      return { token: parsed.token, user };
+      // Contas guardadas antes do avatar ganham o padrão (sem precisar relogar).
+      return { token: parsed.token, user: { ...user, avatarId: avatarOrDefault(user.avatarId) } };
     }
     return null;
   } catch {

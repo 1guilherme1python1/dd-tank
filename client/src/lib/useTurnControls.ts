@@ -14,6 +14,8 @@ interface Options {
   pass(): Promise<string | null>;
   /** Teclas 1 a 4: arma o modificador ou usa o Kit Médico. */
   toggleItem(id: ItemId): Promise<string | null>;
+  /** Tecla B: arma o Power com o medalhão cheio. */
+  activatePower(): Promise<string | null>;
   /** Avisa quando W/S começam ou param de ser segurados. */
   onAimHold(held: boolean): void;
   /** Mostra o passo de mira na tela na hora, antes da confirmação do servidor. */
@@ -51,15 +53,16 @@ export function useTurnControls({
   aim,
   pass,
   toggleItem,
+  activatePower,
   onAimHold,
   onLocalAim,
   onError,
 }: Options): TurnControls {
-  const latest = useRef({ move, aim, pass, toggleItem, onAimHold, onLocalAim, onError, aimBounds });
+  const latest = useRef({ move, aim, pass, toggleItem, activatePower, onAimHold, onLocalAim, onError, aimBounds });
   const angleRef = useRef(aimAngle);
 
   useEffect(() => {
-    latest.current = { move, aim, pass, toggleItem, onAimHold, onLocalAim, onError, aimBounds };
+    latest.current = { move, aim, pass, toggleItem, activatePower, onAimHold, onLocalAim, onError, aimBounds };
   });
 
   useEffect(() => {
@@ -96,6 +99,10 @@ export function useTurnControls({
       }
       if (key === "p" && !event.repeat) {
         report(latest.current.pass());
+        return;
+      }
+      if (key === "b" && !event.repeat && !isTypingTarget(event.target)) {
+        report(latest.current.activatePower());
         return;
       }
       // 1 a 4 usam itens, mas não quando o foco está num campo de texto.

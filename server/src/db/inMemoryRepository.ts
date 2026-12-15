@@ -1,4 +1,4 @@
-import type { AuthUser, MatchHistoryEntry, PlayerProfileStats } from "@ddtank/shared";
+import type { AuthUser, AvatarId, MatchHistoryEntry, PlayerProfileStats } from "@ddtank/shared";
 import { compareLeaderboard, toHistoryEntry, toProfileStats } from "./derive.js";
 import {
   UsernameTakenError,
@@ -13,6 +13,7 @@ const toAuthUser = (u: UserRecord): AuthUser => ({
   id: u.id,
   username: u.username,
   displayName: u.displayName,
+  avatarId: u.avatarId,
   createdAt: u.createdAt,
 });
 
@@ -44,6 +45,12 @@ export class InMemoryRepository implements AppRepository {
   async findUserById(id: string): Promise<AuthUser | null> {
     const user = this.users.get(id);
     return user ? toAuthUser(user) : null;
+  }
+
+  async updateUserAvatar(userId: string, avatarId: AvatarId): Promise<void> {
+    const user = this.users.get(userId);
+    if (!user) throw new Error("Usuário não encontrado.");
+    user.avatarId = avatarId;
   }
 
   async createSession(session: SessionRecord): Promise<void> {

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { WORLD_HEIGHT, WORLD_WIDTH } from "@ddtank/shared";
+import { AVATAR_OPTIONS, DEFAULT_AVATAR_ID, WORLD_HEIGHT, WORLD_WIDTH, type AvatarId } from "@ddtank/shared";
 
 /** Altura do personagem no mundo (px). Os pés ficam em y + PLAYER_RADIUS. */
 export const CHARACTER_HEIGHT = 64;
@@ -23,8 +23,8 @@ export interface PixelAssets {
   meadowBg: HTMLCanvasElement | null;
   /** Textura de terra 256×256, repetível. */
   dirtTile: ImageData | null;
-  gunnerRed: PixelSprite | null;
-  gunnerBlue: PixelSprite | null;
+  /** Os 6 personagens escolhíveis, já recortados e na altura do personagem. */
+  avatars: Record<AvatarId, PixelSprite | null>;
   cannon: PixelSprite | null;
 }
 
@@ -32,18 +32,22 @@ export interface PixelAssets {
 const CANDIDATES = {
   meadowBg: ["/assets/pixel/bg-meadow", "/assets/bg-meadow"],
   dirtTile: ["/assets/pixel/dirt-tile", "/assets/dirt-tile"],
-  gunnerRed: ["/assets/pixel/gunner-red", "/assets/gunner-red"],
-  gunnerBlue: ["/assets/pixel/gunner-blue", "/assets/gunner-blue"],
   cannon: ["/assets/pixel/cannon", "/assets/cannon"],
 } as const;
+/** Caminhos de um avatar: o nome do arquivo sem extensão, na pasta pixel/ e na raiz. */
+const avatarCandidates = (file: string): string[] => {
+  const stem = file.replace(/\.[a-z]+$/i, "");
+  return [`/assets/pixel/${stem}`, `/assets/${stem}`];
+};
 const EXTENSIONS = [".png", ".jpg", ".jpeg"];
+
+const EMPTY_AVATARS = Object.fromEntries(AVATAR_OPTIONS.map((o) => [o.id, null])) as Record<AvatarId, null>;
 
 let current: PixelAssets = {
   version: 0,
   meadowBg: null,
   dirtTile: null,
-  gunnerRed: null,
-  gunnerBlue: null,
+  avatars: EMPTY_AVATARS,
   cannon: null,
 };
 const listeners = new Set<() => void>();
@@ -51,6 +55,14 @@ let started = false;
 
 export function getPixelAssets(): PixelAssets {
   return current;
+}
+
+/**
+ * Sprite de um avatar. Se o avatar não carregou, cai no padrão (gunner-red); só null se nem ele existir,
+ * e aí quem desenha usa o desenho procedural ou o avatar SVG.
+ */
+export function avatarSprite(assets: PixelAssets, id: AvatarId): PixelSprite | null {
+  return assets.avatars[id] ?? assets.avatars[DEFAULT_AVATAR_ID] ?? null;
 }
 
 function subscribe(listener: () => void): () => void {
@@ -284,25 +296,28 @@ export function preloadPixelAssets(): void {
       const img = await loadFirst(CANDIDATES.dirtTile);
       return img ? processTile(img) : null;
     }),
-    safe("gunner-red", async () => {
-      const img = await loadFirst(CANDIDATES.gunnerRed);
-      return img ? processSprite(img, { height: CHARACTER_HEIGHT }) : null;
-    }),
-    safe("gunner-blue", async () => {
-      const img = await loadFirst(CANDIDATES.gunnerBlue);
-      return img ? processSprite(img, { height: CHARACTER_HEIGHT }) : null;
-    }),
     safe("cannon", async () => {
       const img = await loadFirst(CANDIDATES.cannon);
       return img ? processSprite(img, { width: CANNON_WIDTH }) : null;
     }),
-  ]).then(([meadowBg, dirtTile, gunnerRed, gunnerBlue, cannon]) => {
+  ]).then(async ([meadowBg, dirtTile, cannon]) => {
+    const loaded = await Promise.all(
+      AVATAR_OPTIONS.map((option) =>
+        safe(option.id, async () => {
+          const img = await loadFirst(avatarCandidates(option.file));
+          return img ? processSprite(img, { height: CHARACTER_HEIGHT }) : null;
+        }),
+      ),
+    );
+    const avatars = Object.fromEntries(AVATAR_OPTIONS.map((o, i) => [o.id, loaded[i] ?? null])) as Record<
+      AvatarId,
+      PixelSprite | null
+    >;
     current = {
       version: current.version + 1,
       meadowBg,
       dirtTile,
-      gunnerRed,
-      gunnerBlue,
+      avatars,
       cannon,
     };
     for (const listener of listeners) listener();

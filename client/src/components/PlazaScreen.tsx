@@ -4,7 +4,7 @@ import { ApiError, authApi } from "../lib/authApi";
 import type { StoredAccount } from "../lib/session";
 import AuthModal from "./AuthModal";
 import { GameButton, Plaque } from "./gameTheme";
-import PlayerAvatar from "./PlayerAvatar";
+import PixelPortrait from "./PixelPortrait";
 import ProfileRankingModal from "./ProfileRankingModal";
 import SoundControl from "./SoundControl";
 
@@ -137,9 +137,7 @@ export default function PlazaScreen({
       {/* Barra superior (fixa na janela): identidade, placar e ações da conta */}
       {account && (
         <div className="absolute left-4 top-4 flex flex-wrap items-center gap-2">
-          <div className="rounded-full bg-[#24140b]/80 p-1 ring-2 ring-[#c8963e]">
-            <PlayerAvatar color="#fbbf24" size={48} />
-          </div>
+          <PixelPortrait avatarId={account.user.avatarId} color="#fbbf24" size={52} />
           <Plaque className="text-base">{account.user.displayName}</Plaque>
           <span className="rounded-full bg-[#24140b]/85 px-3 py-1 text-sm font-bold text-amber-200 ring-1 ring-[#c8963e]">
             {record ? `${record.wins} V / ${record.losses} D` : "— V / — D"}
@@ -183,6 +181,7 @@ export default function PlazaScreen({
             setProfileOpen(false);
             setRefreshKey((k) => k + 1);
           }}
+          onAvatarChanged={(user) => onAuthenticated({ token: account.token, user })}
         />
       )}
 

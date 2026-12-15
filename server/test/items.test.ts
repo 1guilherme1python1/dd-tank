@@ -427,7 +427,7 @@ describe("pendências da Task 5", () => {
     const bodies = state.players.map((p) => ({ playerId: p.playerId, team: p.team, x: p.x, y: p.y, alive: p.alive }));
     const shooter = playerOf(match, ana);
     let shot: { angle: number; power: number } | null = null;
-    search: for (let angle = 20; angle <= 85; angle += 2) {
+    search: for (let angle = shooter.minAimAngle; angle <= shooter.maxAimAngle; angle += 1) {
       for (let power = 10; power <= 100; power += 3) {
         const sim = simulateShot({
           mask,

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   AVAILABLE_MAPS,
   MAX_MOVE_ENERGY,
-  getAimAngleBounds,
+  ITEM_ENERGY_COSTS,
   type Facing,
   type ItemId,
   type MatchWinner,
@@ -23,15 +23,18 @@ import {
 } from "../lib/soundEngine";
 import { useTurnControls } from "../lib/useTurnControls";
 import { usePowerCharge } from "../lib/usePowerCharge";
+import { playPowerIgnite } from "../lib/soundEngine";
 import type { MatchActions, MatchSnapshot } from "../lib/useMatchState";
 import type { ShotDirector } from "../lib/shotDirector";
 import { GameButton, PixelButton, Plaque } from "./gameTheme";
 import AngleDial from "./AngleDial";
+import TurnQueue from "./TurnQueue";
 import ItemSlot from "./ItemSlot";
 import { UiIcon } from "./ItemIcon";
 import MiniMap from "./MiniMap";
 import PixelPortrait from "./PixelPortrait";
 import PowerBar from "./PowerBar";
+import PowerMedal from "./PowerMedal";
 import Scoreboard from "./Scoreboard";
 import SoundControl from "./SoundControl";
 import TerrainCanvas from "./TerrainCanvas";
@@ -209,7 +212,15 @@ export default function GameArena({
     playMatchEnd(outcome);
   }, [winnerType]);
 
-  const aimBounds = getAimAngleBounds(myPlayer?.facing ?? "right", myPlayer?.slopeAngle ?? 0);
+  // Janela de mira vem do servidor (terreno e lado virado): o dial, a linha de mira e o clamp usam a mesma.
+  const aimBounds = { min: myPlayer?.minAimAngle ?? 15, max: myPlayer?.maxAimAngle ?? 65 };
+  // Ativa o Power; o som de ignição toca só quando o servidor aceita.
+  const activatePower = async (): Promise<string | null> => {
+    const message = await actions.activatePower();
+    if (message === null) playPowerIgnite();
+    return message;
+  };
+
   const controls = useTurnControls({
     enabled: controlsEnabled,
     aimAngle: myPlayer?.aimAngle ?? 45,
@@ -218,6 +229,7 @@ export default function GameArena({
     aim: aimAction,
     pass: actions.passTurn,
     toggleItem: itemAction,
+    activatePower,
     onAimHold: actions.setAimHold,
     onLocalAim: actions.setLocalAim,
     onError: setError,
@@ -239,7 +251,13 @@ export default function GameArena({
   // Vento: seta para o lado que empurra, o módulo é a força. 0 = parado.
   const wind = state.wind;
   const windDisabled = !room.config.windEnabled;
-  const windText = windDisabled ? "—" : wind === 0 ? "0" : wind < 0 ? `← ${-wind}` : `${wind} →`;
+  const windText = windDisabled
+    ? "—"
+    : wind === 0
+      ? "0.0"
+      : wind < 0
+        ? `← ${(-wind).toFixed(1)}`
+        : `${wind.toFixed(1)} →`;
 
   const turnLine = aiming
     ? `Anterior: ${previousName ?? "—"} • ${myTurn ? "Seu turno!" : `Turno de ${activeName ?? "—"}`}`
@@ -255,6 +273,9 @@ export default function GameArena({
   const healedThisTurn = myPlayer?.healedThisTurn ?? false;
   const hp = myPlayer?.hp ?? 0;
   const maxHp = myPlayer?.maxHp ?? 0;
+  const energy = myPlayer?.moveEnergy ?? 0;
+  // Falta energia para armar o item (desarmar sempre pode).
+  const lacksEnergy = (id: ItemId) => !armed.includes(id) && energy < ITEM_ENERGY_COSTS[id];
   const itemUsable = (id: ItemId) =>
     id === "heal" ? items.heal > 0 && !healedThisTurn && hp < maxHp : items[id] > 0;
   const itemSlot = (id: ItemId, size: "sm" | "md") => (
@@ -264,6 +285,8 @@ export default function GameArena({
       count={items[id]}
       armed={armed.includes(id)}
       usable={itemUsable(id)}
+      energyCost={ITEM_ENERGY_COSTS[id]}
+      lacksEnergy={lacksEnergy(id)}
       disabled={!controlsEnabled}
       onToggle={() => toggleItem(id)}
       size={size}
@@ -271,9 +294,6 @@ export default function GameArena({
   );
 
   // No FFA não há time: o retrato usa o sprite de acordo com a posição, como na arena.
-  const myIndex = state.players.findIndex((p) => p.playerId === me.id);
-  const portraitTeam: TeamColor | null =
-    room.config.mode === "ffa" ? (myIndex % 2 === 1 ? "BLUE" : "RED") : (myPlayer?.team ?? null);
   const teamTag =
     room.config.mode === "ffa"
       ? { label: "FFA", color: "#b45309" }
@@ -300,7 +320,7 @@ export default function GameArena({
       {/* Topo esquerdo: retrato do jogador, nome, HP e os demais jogadores */}
       <div className="pointer-events-none absolute left-3 top-3 z-10 flex w-[220px] flex-col gap-2">
         <div className="pixel-panel pointer-events-auto flex items-center gap-2 p-2">
-          <PixelPortrait team={portraitTeam} color={myPlayer?.color ?? "#fbbf24"} size={52} />
+          <PixelPortrait avatarId={myPlayer?.avatarId ?? "red"} color={myPlayer?.color ?? "#fbbf24"} size={52} />
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <p className="pixel-font pixel-outline truncate text-[10px] text-yellow-300">{me.nickname}</p>
             {teamTag && (
@@ -355,7 +375,7 @@ export default function GameArena({
           <div className="relative flex items-center gap-1.5" aria-label={`Vento ${windText}`}>
             {!windDisabled && wind < 0 && <UiIcon kind="arrow-left" size={20} />}
             <span className="pixel-font text-[16px] text-amber-50" style={{ textShadow: "2px 2px 0 #1a0c06" }}>
-              {windDisabled || wind === 0 ? windText : Math.abs(wind)}
+              {windDisabled || wind === 0 ? windText : Math.abs(wind).toFixed(1)}
             </span>
             {!windDisabled && wind > 0 && <UiIcon kind="arrow-right" size={20} />}
           </div>
@@ -381,6 +401,16 @@ export default function GameArena({
       </div>
 
       {/* Topo direito: minimapa em moldura de madeira, controles, itens 1 e 2 e dois slots bloqueados */}
+      {/* Fila de turnos por delay, logo abaixo do vento */}
+      <div className="pointer-events-none absolute left-1/2 top-[92px] z-10 -translate-x-1/2">
+        <TurnQueue
+          order={state.turnOrderPreview
+            .map((id) => state.players.find((p) => p.playerId === id))
+            .filter((p): p is NonNullable<typeof p> => p !== undefined && p.alive)}
+          extraTurn={state.isExtraTurn && state.turnPhase === "AIMING"}
+        />
+      </div>
+
       <div className="pointer-events-none absolute right-3 top-3 z-10 flex flex-col items-end gap-2">
         <div className="pixel-panel pointer-events-auto flex flex-col gap-1 p-1.5">
           <div className="pixel-label flex items-center justify-between gap-3 px-0.5 text-[13px] uppercase text-amber-100">
@@ -422,7 +452,7 @@ export default function GameArena({
           <AngleDial
             angle={myPlayer?.aimAngle ?? 45}
             facing={myPlayer?.facing ?? "right"}
-            slopeAngle={myPlayer?.slopeAngle ?? 0}
+            bounds={aimBounds}
           />
         </div>
 
@@ -452,13 +482,13 @@ export default function GameArena({
               </PixelButton>
             </div>
             <p className="pixel-label ml-auto text-right text-[12px] leading-snug text-amber-50/90 pixel-outline">
-              A/D mover · W/S mira · Espaço atirar · P passar · 1–4 itens
+              A/D mover · W/S mira · Espaço atirar · P passar · 1–4 itens · B/clique POWER
             </p>
           </div>
           <PowerBar startedAt={charge.startedAt} myLastPower={myLastPower} />
         </div>
 
-        {/* Direita: energia, HP e o medalhão de tiro */}
+        {/* Direita: energia, HP e o medalhão POWER */}
         <div className="pointer-events-auto absolute bottom-3 right-5 flex items-center gap-3">
           <div className="flex w-[170px] flex-col gap-1.5">
             <ThinBar
@@ -470,26 +500,12 @@ export default function GameArena({
             <ThinBar label="HP" value={hp} max={maxHp} fill={hpFill(myHpRatio)} />
           </div>
           <div className="pixel-medal-shadow relative h-[84px] w-[84px] shrink-0">
-            <button
-              type="button"
-              aria-label="Atirar (segure Espaço para carregar a força)"
-              disabled={!controlsEnabled}
-              onPointerDown={(event) => {
-                if (event.button === 0) charge.start();
-              }}
-              onContextMenu={(event) => event.preventDefault()}
-              className={`pixel-medal relative h-full w-full select-none touch-none transition-transform active:translate-y-[3px] disabled:opacity-40 disabled:grayscale ${
-                charge.startedAt !== null ? "scale-95" : ""
-              }`}
-            >
-              <span className="pixel-medal-rim absolute inset-0" />
-              <span className="pixel-medal-face absolute inset-[5px] flex flex-col items-center justify-center">
-                <span className="pixel-font text-[11px] text-[#3b1d05]" style={{ textShadow: "1px 1px 0 #fff3b0" }}>
-                  ATIRAR
-                </span>
-                <span className="pixel-label text-[12px] text-[#5a2d07]">ESPAÇO</span>
-              </span>
-            </button>
+            <PowerMedal
+              charges={myPlayer?.powerCharges ?? 0}
+              armed={myPlayer?.powerArmed ?? false}
+              enabled={controlsEnabled}
+              onActivate={() => void run(activatePower())}
+            />
           </div>
         </div>
       </div>

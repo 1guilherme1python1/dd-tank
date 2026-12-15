@@ -6,6 +6,8 @@ import type {
   MatchHistoryResponse,
   MeResponse,
   RegisterRequest,
+  UpdateAvatarRequest,
+  UpdateAvatarResponse,
 } from "@ddtank/shared";
 
 /** Erro de uma chamada à API, com o status HTTP (401 = sessão inválida). */
@@ -47,6 +49,10 @@ export const authApi = {
 
   login: (body: LoginRequest) =>
     call<AuthSessionResponse>("/auth/login", { method: "POST", body: JSON.stringify(body) }),
+
+  /** Troca o avatar da conta logada. Devolve o usuário atualizado. */
+  updateAvatar: (token: string, body: UpdateAvatarRequest) =>
+    call<UpdateAvatarResponse>("/auth/avatar", { method: "PATCH", headers: bearer(token), body: JSON.stringify(body) }),
 
   logout: (token: string) => call<void>("/auth/logout", { method: "POST", headers: bearer(token) }),
 

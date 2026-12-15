@@ -1,5 +1,11 @@
 import type pg from "pg";
-import type { AuthUser, MatchHistoryEntry, PlayerProfileStats } from "@ddtank/shared";
+import {
+  avatarOrDefault,
+  type AuthUser,
+  type AvatarId,
+  type MatchHistoryEntry,
+  type PlayerProfileStats,
+} from "@ddtank/shared";
 import { toHistoryEntry, toProfileStats } from "./derive.js";
 import {
   UsernameTakenError,
@@ -72,9 +78,9 @@ export class PostgresRepository implements AppRepository {
   async createUser(user: UserRecord): Promise<void> {
     try {
       await this.pool.query(
-        `INSERT INTO users (id, username, display_name, password_hash, created_at)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [user.id, user.username, user.displayName, user.passwordHash, user.createdAt],
+        `INSERT INTO users (id, username, display_name, password_hash, avatar_id, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [user.id, user.username, user.displayName, user.passwordHash, user.avatarId, user.createdAt],
       );
     } catch (err) {
       if (isUniqueViolation(err)) throw new UsernameTakenError();
@@ -84,7 +90,7 @@ export class PostgresRepository implements AppRepository {
 
   async findUserByUsername(username: string): Promise<UserRecord | null> {
     const { rows } = await this.pool.query(
-      `SELECT id, username, display_name, password_hash, created_at FROM users WHERE username = $1`,
+      `SELECT id, username, display_name, password_hash, avatar_id, created_at FROM users WHERE username = $1`,
       [username.toLowerCase()],
     );
     const r = rows[0];
@@ -93,6 +99,7 @@ export class PostgresRepository implements AppRepository {
       id: r.id,
       username: r.username,
       displayName: r.display_name,
+      avatarId: avatarOrDefault(r.avatar_id),
       passwordHash: r.password_hash,
       createdAt: iso(r.created_at),
     };
@@ -100,10 +107,15 @@ export class PostgresRepository implements AppRepository {
 
   async findUserById(id: string): Promise<AuthUser | null> {
     const { rows } = await this.pool.query(
-      `SELECT id, username, display_name, created_at FROM users WHERE id = $1`,
+      `SELECT id, username, display_name, avatar_id, created_at FROM users WHERE id = $1`,
       [id],
     );
     return rows[0] ? toAuthUser(rows[0]) : null;
+  }
+
+  async updateUserAvatar(userId: string, avatarId: AvatarId): Promise<void> {
+    const { rowCount } = await this.pool.query(`UPDATE users SET avatar_id = $2 WHERE id = $1`, [userId, avatarId]);
+    if (!rowCount) throw new Error("Usuário não encontrado.");
   }
 
   async createSession(session: SessionRecord): Promise<void> {
@@ -115,7 +127,7 @@ export class PostgresRepository implements AppRepository {
 
   async findSessionUser(tokenHash: string, now: Date): Promise<AuthUser | null> {
     const { rows } = await this.pool.query(
-      `SELECT u.id, u.username, u.display_name, u.created_at
+      `SELECT u.id, u.username, u.display_name, u.avatar_id, u.created_at
          FROM auth_sessions s
          JOIN users u ON u.id = s.user_id
         WHERE s.token_hash = $1 AND s.expires_at > $2`,
@@ -277,8 +289,20 @@ export class PostgresRepository implements AppRepository {
   }
 }
 
-function toAuthUser(r: { id: string; username: string; display_name: string; created_at: Date | string }): AuthUser {
-  return { id: r.id, username: r.username, displayName: r.display_name, createdAt: iso(r.created_at) };
+function toAuthUser(r: {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_id: string;
+  created_at: Date | string;
+}): AuthUser {
+  return {
+    id: r.id,
+    username: r.username,
+    displayName: r.display_name,
+    avatarId: avatarOrDefault(r.avatar_id),
+    createdAt: iso(r.created_at),
+  };
 }
 
 function isUniqueViolation(err: unknown): boolean {

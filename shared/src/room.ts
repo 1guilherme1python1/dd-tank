@@ -1,3 +1,5 @@
+import type { AvatarId } from "./avatars.js";
+
 /** Fase da sala. FINISHED fica reservado para a Task 3 (fim de partida). */
 export type RoomPhase = "LOBBY" | "PLAYING" | "FINISHED";
 
@@ -46,6 +48,8 @@ export const DEFAULT_MATCH_CONFIG: MatchConfig = {
 export interface Player {
   id: string;
   nickname: string;
+  /** Sprite do jogador (vem da conta). */
+  avatarId: AvatarId;
   team: TeamColor | null;
   isAdmin: boolean;
   isReady: boolean;

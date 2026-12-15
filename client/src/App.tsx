@@ -94,6 +94,7 @@ export default function App() {
     );
   }
 
+  const inLobby = state?.phase === "LOBBY";
   let content: ReactNode;
   if (state.phase === "LOBBY") {
     content = (
@@ -121,23 +122,45 @@ export default function App() {
   }
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(ellipse_at_top,#3b2314_0%,#1a0e06_60%,#0c0603_100%)] px-4 py-6 text-amber-50">
-      <div className="mx-auto flex max-w-6xl flex-col gap-5">
-        <header className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="font-display text-4xl font-bold tracking-tight text-amber-300 drop-shadow-[0_3px_0_#5b2f0c]">
-              DDTank
-            </h1>
-            <p className="mt-1 text-sm text-amber-100/70">Artilharia 2D em turnos</p>
-          </div>
-          <div className="flex flex-col items-end gap-2 text-xs text-amber-100/70">
-            <SoundControl />
-            <StatusBadge ok={room.connected} labelOk="Conectado" labelFail="Desconectado" />
-            <span>
-              socket.id: <code className="font-mono text-amber-100">{room.socketId ?? "—"}</code>
-            </span>
-          </div>
-        </header>
+    <main
+      className={
+        inLobby
+          ? "lobby-screen min-h-screen px-4 py-4 text-amber-50"
+          : "min-h-screen bg-[radial-gradient(ellipse_at_top,#3b2314_0%,#1a0e06_60%,#0c0603_100%)] px-4 py-6 text-amber-50"
+      }
+    >
+      <div className={`mx-auto flex max-w-6xl flex-col ${inLobby ? "gap-4" : "gap-5"}`}>
+        {inLobby ? (
+          <header className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="pixel-font pixel-text-shadow text-[22px] leading-none text-amber-300">DDTank</h1>
+              <p className="font-label mt-2 text-[14px] text-amber-100/85">ARTILHARIA 2D EM TURNOS</p>
+            </div>
+            <div className="flex flex-col items-end gap-2">
+              <SoundControl />
+              <span className="font-label flex items-center gap-2 text-[14px] text-amber-100">
+                <span className={`pixel-led ${room.connected ? "pixel-led--on" : ""}`} aria-hidden="true" />
+                {room.connected ? "CONECTADO" : "DESCONECTADO"}
+              </span>
+            </div>
+          </header>
+        ) : (
+          <header className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h1 className="font-display text-4xl font-bold tracking-tight text-amber-300 drop-shadow-[0_3px_0_#5b2f0c]">
+                DDTank
+              </h1>
+              <p className="mt-1 text-sm text-amber-100/70">Artilharia 2D em turnos</p>
+            </div>
+            <div className="flex flex-col items-end gap-2 text-xs text-amber-100/70">
+              <SoundControl />
+              <StatusBadge ok={room.connected} labelOk="Conectado" labelFail="Desconectado" />
+              <span>
+                socket.id: <code className="font-mono text-amber-100">{room.socketId ?? "—"}</code>
+              </span>
+            </div>
+          </header>
+        )}
 
         {content}
 
@@ -145,6 +168,7 @@ export default function App() {
           {healthError && !health
             ? `API indisponível: ${healthError}`
             : `API: ${health?.status ?? "—"} · maxPlayers ${health?.maxPlayers ?? "—"} · conectados ${health?.connectedClients ?? "—"}`}
+          {inLobby && <span> · socket.id: {room.socketId ?? "—"}</span>}
         </footer>
       </div>
 

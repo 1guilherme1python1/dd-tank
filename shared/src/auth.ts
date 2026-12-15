@@ -1,4 +1,5 @@
 import type { GameMode, MapId, TeamColor } from "./room.js";
+import type { AvatarId } from "./avatars.js";
 
 // ---------------------------------------------------------------------------
 // Regras de conta (o servidor valida; o cliente usa os mesmos valores para mostrar erros cedo).
@@ -29,6 +30,8 @@ export interface AuthUser {
   /** Sempre minúsculo: é a chave única de login. */
   username: string;
   displayName: string;
+  /** Sprite escolhido no cadastro ou no perfil. */
+  avatarId: AvatarId;
   /** ISO 8601. */
   createdAt: string;
 }
@@ -86,6 +89,19 @@ export interface RegisterRequest {
   username: string;
   displayName: string;
   password: string;
+  /** Opcional no servidor; se enviado, tem que ser igual a password. */
+  confirmPassword?: string;
+  /** Opcional; sem ele o servidor usa o avatar padrão. */
+  avatarId?: AvatarId;
+}
+
+/** PATCH /api/auth/avatar. */
+export interface UpdateAvatarRequest {
+  avatarId: AvatarId;
+}
+
+export interface UpdateAvatarResponse {
+  user: AuthUser;
 }
 
 export interface LoginRequest {

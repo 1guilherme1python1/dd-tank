@@ -84,7 +84,7 @@ function findHit(match: MatchManager, shooterId: string, targetId: string, mapId
   const me = playerOf(match, shooterId);
   const target = playerOf(match, targetId);
   const players = state.players.map((p) => ({ playerId: p.playerId, x: p.x, y: p.y, alive: p.alive }));
-  for (let angle = 20; angle <= 85; angle += 2) {
+  for (let angle = me.minAimAngle; angle <= me.maxAimAngle; angle += 1) {
     for (let power = 10; power <= 100; power += 3) {
       const sim = simulateShot({
         mask,
@@ -138,8 +138,9 @@ describe("disparo: ciclo AIMING -> RESOLVING -> próximo turno", () => {
   it("o ângulo enviado com o disparo substitui a mira anterior (clamp aplicado)", () => {
     const { match, events } = setup(["Ana", "Beto"]);
     const ana = stateOf(match).activePlayerId!;
+    const { maxAimAngle } = playerOf(match, ana);
     must(match.fire(ana, { power: 40, angle: 500 }));
-    assert.equal(shotsOf(events)[0].angle, 85);
+    assert.equal(shotsOf(events)[0].angle, maxAimAngle);
   });
 
   it("tiro na terra gera cratera e a cratera já aparece no estado", () => {

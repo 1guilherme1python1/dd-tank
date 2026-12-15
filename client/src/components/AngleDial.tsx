@@ -1,4 +1,4 @@
-import { getAimAngleBounds, type Facing } from "@ddtank/shared";
+import type { Facing } from "@ddtank/shared";
 
 const SIZE = 88;
 const C = 44;
@@ -23,15 +23,14 @@ function octagon(r: number): string {
 export default function AngleDial({
   angle,
   facing,
-  slopeAngle,
+  bounds,
 }: {
   angle: number;
   facing: Facing;
-  /** Inclinação do terreno sob o personagem: gira a zona de mira permitida. */
-  slopeAngle: number;
+  /** Janela de mira válida agora, vinda do servidor (depende do terreno e do lado virado). */
+  bounds: { min: number; max: number };
 }) {
   const [nx, ny] = point(angle, facing, R - 3);
-  const bounds = getAimAngleBounds(facing, slopeAngle);
   // Zona permitida: arco verde do mínimo ao máximo do cone, em degraus de pixel.
   const zoneSteps = 24;
   const zone = Array.from({ length: zoneSteps + 1 }, (_, i) => {

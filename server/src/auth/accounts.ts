@@ -1,14 +1,18 @@
 import { createHash, randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import {
+  AVATAR_IDS,
+  DEFAULT_AVATAR_ID,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   SESSION_TTL_DAYS,
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
   USERNAME_PATTERN,
+  isAvatarId,
   type AuthSessionResponse,
   type AuthUser,
+  type AvatarId,
 } from "@ddtank/shared";
 import type { AppRepository } from "../db/types.js";
 import { UsernameTakenError } from "../db/types.js";
@@ -88,6 +92,13 @@ export function validatePassword(raw: unknown): Validation<string> {
 // Serviço de contas
 // ---------------------------------------------------------------------------
 
+/** Avatar informado: ausente vira o padrão; presente tem que estar em AVATAR_IDS. */
+export function validateAvatar(raw: unknown): Validation<AvatarId> {
+  if (raw === undefined || raw === null) return { ok: true, value: DEFAULT_AVATAR_ID };
+  if (!isAvatarId(raw)) return { ok: false, error: `Avatar inválido. Escolha um de: ${AVATAR_IDS.join(", ")}.` };
+  return { ok: true, value: raw };
+}
+
 export type AccountResult<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
 
 export interface AccountServiceOptions {
@@ -131,6 +142,12 @@ export class AccountService {
     if (!displayName.ok) return { ok: false, status: 400, error: displayName.error };
     const password = validatePassword(input.password);
     if (!password.ok) return { ok: false, status: 400, error: password.error };
+    // Confirmação é opcional na API, mas quando vem tem que bater exatamente com a senha.
+    if (input.confirmPassword !== undefined && input.confirmPassword !== input.password) {
+      return { ok: false, status: 400, error: "As senhas não coincidem." };
+    }
+    const avatar = validateAvatar(input.avatarId);
+    if (!avatar.ok) return { ok: false, status: 400, error: avatar.error };
 
     if (await this.repo.findUserByUsername(username.value)) {
       return { ok: false, status: 409, error: "Este usuário já existe. Escolha outro." };
@@ -140,6 +157,7 @@ export class AccountService {
       id: randomUUID(),
       username: username.value,
       displayName: displayName.value,
+      avatarId: avatar.value,
       passwordHash: await hashPassword(password.value),
       createdAt: this.now().toISOString(),
     };
@@ -187,6 +205,20 @@ export class AccountService {
     const session = await this.openSession(record.id);
     if (!session) throw new Error("Usuário do login não encontrado.");
     return { ok: true, value: session };
+  }
+
+  /** Troca o avatar da conta dona do token. Devolve o usuário já atualizado. */
+  async setAvatar(token: string | null | undefined, input: Record<string, unknown>): Promise<AccountResult<AuthUser>> {
+    const user = await this.authenticate(token);
+    if (!user) return { ok: false, status: 401, error: "Sessão inválida ou expirada. Entre novamente." };
+    const avatar = validateAvatar(input.avatarId);
+    if (!avatar.ok || input.avatarId === undefined || input.avatarId === null) {
+      return { ok: false, status: 400, error: avatar.ok ? "Escolha um avatar." : avatar.error };
+    }
+    await this.repo.updateUserAvatar(user.id, avatar.value);
+    const updated = await this.repo.findUserById(user.id);
+    if (!updated) throw new Error("Usuário do avatar não encontrado.");
+    return { ok: true, value: updated };
   }
 
   async logout(token: string): Promise<void> {

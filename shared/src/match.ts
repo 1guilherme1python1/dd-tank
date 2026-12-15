@@ -1,3 +1,4 @@
+import type { AvatarId } from "./avatars.js";
 import type { ItemId } from "./items.js";
 import type { MapId, TeamColor } from "./room.js";
 import type { Crater } from "./terrain.js";
@@ -8,12 +9,15 @@ export const DEFAULT_MAX_HP = 100;
 
 /** Ângulo padrão do canhão, em graus, relativo à direção que o personagem olha (positivo = para cima). */
 export const DEFAULT_AIM_ANGLE = 45;
-export const MIN_AIM_ANGLE = -20;
-export const MAX_AIM_ANGLE = 85;
+export const MIN_AIM_ANGLE = 15;
+export const MAX_AIM_ANGLE = 65;
 
 /** Limites absolutos da mira: o cone do personagem nunca passa daqui, nem em ladeira. */
-export const ABSOLUTE_MIN_AIM_ANGLE = -65;
-export const ABSOLUTE_MAX_AIM_ANGLE = 90;
+/** Clamp global da mira: abaixo de zero e acima de 90° (tiro de costas) até 130°. */
+export const ABSOLUTE_MIN_AIM_ANGLE = -45;
+export const ABSOLUTE_MAX_AIM_ANGLE = 130;
+/** Inclinação do terreno (graus) que desloca a janela de mira. Acima disso, o deslocamento para. */
+export const MAX_AIM_SLOPE_DEG = 65;
 
 export interface AimBounds {
   min: number;
@@ -23,13 +27,46 @@ export interface AimBounds {
 /** Largura do cone de mira em graus. Fixa: o cone só desliza com o terreno, nunca encolhe. */
 export const AIM_CONE_SPAN = MAX_AIM_ANGLE - MIN_AIM_ANGLE;
 
+/** Energia de movimento (0..MAX_MOVE_ENERGY) gasta por cada item ao ser armado ou usado. */
+export const ITEM_ENERGY_COSTS: Record<ItemId, number> = {
+  double_shot: 50,
+  damage_boost: 40,
+  teleport: 60,
+  heal: 50,
+};
+
+/** Delay somado ao jogador que age. Menor delay joga primeiro. */
+export const DELAY_COSTS = {
+  pass: 100,
+  baseShot: 200,
+  timeout: 250,
+  doubleShot: 120,
+  damageBoost: 100,
+  teleport: 140,
+  heal: 120,
+  powerShot: 150,
+  /** Por cada 10 de energia de movimento gasta no turno. */
+  movePer10Energy: 2,
+  /** Teto da parcela de movimento. */
+  moveMax: 20,
+} as const;
+
+/** Vento máximo (com 1 casa decimal) por mapa. Sorteado a cada turno. */
+export const MAP_WIND_LIMITS: Record<MapId, number> = {
+  meadow: 3.5,
+  canyon: 4.5,
+  islands: 6.0,
+};
+
 /**
- * Cone de mira permitido: uma janela de AIM_CONE_SPAN graus que desliza pela inclinação do terreno
+ * Janela de mira: AIM_CONE_SPAN (50°) graus que desliza pela inclinação do terreno
  * (positivo = morro acima na direção em que ele olha) e fica sempre dentro de [ABSOLUTE_MIN, ABSOLUTE_MAX].
- * Em terreno plano devolve exatamente [MIN_AIM_ANGLE, MAX_AIM_ANGLE]. min < max sempre, e a largura é 105°.
+ * Em terreno plano devolve exatamente [MIN_AIM_ANGLE, MAX_AIM_ANGLE] = [15°, 65°]. Subindo na direção: a janela sobe
+ * (ex.: 40°..90°); descendo: desce (ex.: -10°..40°). min < max sempre, e a largura é 50°.
  */
 export function getAimAngleBounds(facing: Facing, slopeDeg: number): AimBounds {
-  const tilt = facing === "right" ? -slopeDeg : slopeDeg;
+  const raw = facing === "right" ? -slopeDeg : slopeDeg;
+  const tilt = Math.min(MAX_AIM_SLOPE_DEG, Math.max(-MAX_AIM_SLOPE_DEG, raw));
   const lowest = Math.min(
     ABSOLUTE_MAX_AIM_ANGLE - AIM_CONE_SPAN,
     Math.max(ABSOLUTE_MIN_AIM_ANGLE, MIN_AIM_ANGLE + tilt),
@@ -49,11 +86,18 @@ export const CRATER_MAX_RADIUS = 100;
 
 /** Movimento: deslocamento por passo, altura máxima de degrau (por passo de 4 px) e energia. */
 export const MOVE_STEP_PX = 4;
-export const MAX_CLIMB_PX = 12;
+export const MAX_CLIMB_PX = 16;
 export const MAX_MOVE_ENERGY = 100;
 export const MOVE_ENERGY_COST = 2;
 /** Intervalo mínimo entre dois passos do mesmo jogador (anti-spam). */
 export const MOVE_MIN_INTERVAL_MS = 35;
+
+/** Power (super ataque estilo POW): carga máxima, multiplicadores e tamanho da munição. */
+export const POWER_MAX_CHARGES = 6;
+export const POWER_DAMAGE_MULTIPLIER = 1.8;
+export const POWER_CRATER_MULTIPLIER = 1.5;
+export const POWER_SPLASH_MULTIPLIER = 1.35;
+export const POWER_PROJECTILE_SCALE = 1.5;
 
 /** Turno: vento e tempo para um jogador desconectado perder a vez. */
 export const WIND_MAX = 5;
@@ -70,6 +114,8 @@ export type MatchWinner =
 export interface MatchPlayerState {
   playerId: string;
   nickname: string;
+  /** Sprite do personagem na arena. */
+  avatarId: AvatarId;
   team: TeamColor | null;
   connected: boolean;
   /** Centro do personagem, em pixels do mundo. */
@@ -91,6 +137,15 @@ export interface MatchPlayerState {
   armedItems: ItemId[];
   /** Verdadeiro depois de usar o Kit Médico neste turno. */
   healedThisTurn: boolean;
+  /** Delay acumulado: quem tem menos joga primeiro. Começa em 0. */
+  delay: number;
+  /** Faixa de mira válida agora, em graus (depende do terreno e da direção). */
+  minAimAngle: number;
+  maxAimAngle: number;
+  /** Cargas de Power acumuladas (1 por turno de ataque normal). Máximo POWER_MAX_CHARGES. */
+  powerCharges: number;
+  /** Power ativado para o próximo tiro deste turno. Só vale com powerCharges cheio. */
+  powerArmed: boolean;
 }
 
 /** Estatísticas de um jogador na partida (placar final e MVP). */
@@ -132,6 +187,10 @@ export interface MatchState {
   stats: MatchPlayerStats[];
   /** Melhor jogador: maior dano, depois mais abates, depois quem sobreviveu. null sem jogadores. */
   mvpPlayerId: string | null;
+  /** Próximos jogadores pela ordem de menor delay (até 4). */
+  turnOrderPreview: string[];
+  /** Verdadeiro se o jogador da vez também jogou no turno anterior. */
+  isExtraTurn: boolean;
 }
 
 /** Payload de `match:crater`: uma cratera nova e a lista atualizada de personagens. */
@@ -164,6 +223,10 @@ export interface MatchPlayerUpdatedPayload {
 
 /** Início de turno. Inclui os personagens para o cliente atualizar sem pedir o estado inteiro. */
 export interface MatchTurnChangedPayload {
+  /** Verdadeiro se o jogador da vez também jogou no turno anterior. */
+  isExtraTurn: boolean;
+  /** Próximos jogadores pela ordem de menor delay (até 4). */
+  turnOrderPreview: string[];
   turnNumber: number;
   activePlayerId: string | null;
   turnPhase: TurnPhase;
@@ -233,6 +296,8 @@ export interface ResolvedProjectile {
 /** Resultado completo de um disparo (1 ou 2 projéteis), enviado a todos para animar voo, explosão e dano. */
 export interface MatchShotFiredPayload {
   shooterId: string;
+  /** Verdadeiro se o disparo consumiu o Power: munição maior, explosão reforçada. */
+  isPowerShot?: boolean;
   facing: Facing;
   angle: number;
   power: number;

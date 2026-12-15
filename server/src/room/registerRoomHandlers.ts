@@ -82,6 +82,8 @@ export function registerRoomHandlers(io: AppServer, room: RoomManager, match: Ma
       serverTime: state.serverTime,
       wind: state.wind,
       players: state.players,
+      isExtraTurn: state.isExtraTurn,
+      turnOrderPreview: state.turnOrderPreview,
     };
     io.emit(SOCKET_EVENTS.MATCH_TURN_CHANGED, payload);
   };
@@ -147,7 +149,7 @@ export function registerRoomHandlers(io: AppServer, room: RoomManager, match: Ma
         .authenticate(payload?.authToken)
         .then((user) => {
           if (!user) return respond<JoinAckResponse>(ack, { ok: false, error: JOIN_REQUIRES_ACCOUNT });
-          const result = room.join(socket.id, { playerId: user.id, nickname: user.displayName });
+          const result = room.join(socket.id, { playerId: user.id, nickname: user.displayName, avatarId: user.avatarId });
           if (result.ok) {
             // Quem entra (ou reconecta) durante a partida recebe o estado completo, com todas as craters.
             const state = match.getState();
@@ -259,6 +261,12 @@ export function registerRoomHandlers(io: AppServer, room: RoomManager, match: Ma
       const who = room.requirePlayer(socket.id);
       if (!who.ok) return respond(ack, toAck(who));
       respond(ack, toAck(match.toggleOrUseItem(who.playerId, payload?.itemId)));
+    });
+
+    socket.on(SOCKET_EVENTS.MATCH_ACTIVATE_POWER, (ack) => {
+      const who = room.requirePlayer(socket.id);
+      if (!who.ok) return respond(ack, toAck(who));
+      respond(ack, toAck(match.activatePower(who.playerId)));
     });
 
     socket.on(SOCKET_EVENTS.MATCH_DEBUG_CRATER, (payload, ack) => {

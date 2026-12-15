@@ -1,6 +1,7 @@
 import {
   PLAYER_RADIUS,
   PROJECTILE_RADIUS,
+  POWER_PROJECTILE_SCALE,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   type MapId,
@@ -23,7 +24,7 @@ import {
   SMOKE_MS,
   SPARK_MS,
 } from "./shotDirector";
-import { PIXEL, type PixelAssets, type PixelSprite } from "./pixelAssets";
+import { PIXEL, avatarSprite, type PixelAssets, type PixelSprite } from "./pixelAssets";
 import { syncTerrainLayer, type TerrainLayer } from "./terrainLayer";
 
 const R = PLAYER_RADIUS;
@@ -37,6 +38,108 @@ const TRAIL_SECONDS = 0.4;
 const MUZZLE_OFFSET = R + 4;
 /** Recuo do canhão no disparo (px) e duração do retorno (ms). */
 const RECOIL_PX = 7;
+/** Quanto o canhão desce na tela (px) para ficar na altura das mãos dos avatares chibi. */
+const CANNON_DROP_PX = 6;
+/** Comprimento da linha de mira, a partir da boca do canhão. */
+const AIM_LENGTH_PX = 165;
+/** Raio do arco que mostra o intervalo de mira permitido no terreno atual. */
+const AIM_ARC_RADIUS = 52;
+const AIM_INK = "#1a0c06";
+const AIM_GOLD = "#fde047";
+const AIM_FIRE = "#fb923c";
+const AIM_FIRE_CORE = "#fef08a";
+
+/**
+ * Mira de alto contraste, estilo DDTank: traços pixel art que correm da boca do canhão até a ponta,
+ * retícula pulsante na ponta, arco com o intervalo permitido e o ângulo atual. Só o jogador da vez vê.
+ */
+function drawAimGuide(ctx: CanvasRenderingContext2D, p: MatchPlayerState, dir: number, nowMs: number): void {
+  const aim = (p.aimAngle * Math.PI) / 180;
+  const m = muzzlePoint(p);
+  const ex = m.x + dir * Math.cos(aim) * AIM_LENGTH_PX;
+  const ey = m.y - Math.sin(aim) * AIM_LENGTH_PX;
+  const fire = p.powerArmed;
+  const body = fire ? AIM_FIRE : AIM_GOLD;
+  const core = fire ? AIM_FIRE_CORE : "#ffffff";
+
+  ctx.save();
+  // Arco: intervalo de mira permitido neste terreno (cone clampado pelo servidor).
+  const bounds = { min: p.minAimAngle, max: p.maxAimAngle };
+  const arcPoint = (deg: number) => {
+    const t = (deg * Math.PI) / 180;
+    return { x: p.x + dir * Math.cos(t) * AIM_ARC_RADIUS, y: p.y - Math.sin(t) * AIM_ARC_RADIUS };
+  };
+  ctx.beginPath();
+  for (let i = 0; i <= 24; i++) {
+    const pt = arcPoint(bounds.min + ((bounds.max - bounds.min) * i) / 24);
+    if (i === 0) ctx.moveTo(pt.x, pt.y);
+    else ctx.lineTo(pt.x, pt.y);
+  }
+  ctx.strokeStyle = "rgba(190,242,100,0.55)";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  for (const deg of [bounds.min, bounds.max]) {
+    const a1 = arcPoint(deg);
+    const a2 = { x: p.x + dir * Math.cos((deg * Math.PI) / 180) * (AIM_ARC_RADIUS + 7), y: p.y - Math.sin((deg * Math.PI) / 180) * (AIM_ARC_RADIUS + 7) };
+    ctx.beginPath();
+    ctx.moveTo(a1.x, a1.y);
+    ctx.lineTo(a2.x, a2.y);
+    ctx.strokeStyle = AIM_INK;
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.strokeStyle = "#d9f99d";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  // Linha de mira: contorno escuro grosso por baixo, traços vibrantes e núcleo claro por cima.
+  const dash = [10, 6];
+  const march = -((nowMs / 28) % 16);
+  ctx.beginPath();
+  ctx.moveTo(m.x, m.y);
+  ctx.lineTo(ex, ey);
+  ctx.lineCap = "butt";
+  ctx.setLineDash(dash);
+  ctx.lineDashOffset = march;
+  ctx.strokeStyle = AIM_INK;
+  ctx.lineWidth = 8;
+  ctx.stroke();
+  ctx.strokeStyle = body;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.setLineDash([4, 10]);
+  ctx.lineDashOffset = march;
+  ctx.strokeStyle = core;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Retícula pixel art na ponta: pulsa em passos, com contorno escuro espesso.
+  const s = 8 + Math.round(2 * Math.sin(nowMs / 150));
+  const rx = snap(ex) - s / 2;
+  const ry = snap(ey) - s / 2;
+  ctx.fillStyle = AIM_INK;
+  ctx.fillRect(rx - 2, ry - 2, s + 4, s + 4);
+  ctx.fillStyle = body;
+  ctx.fillRect(rx, ry, s, s);
+  ctx.fillStyle = core;
+  ctx.fillRect(snap(ex) - 1, snap(ey) - 1, 2, 2);
+
+  // Badge com o ângulo atual, sempre na horizontal, com contorno escuro.
+  const label = `${Math.round(p.aimAngle)}°`;
+  ctx.font = "bold 13px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const bx = ex + dir * 12;
+  const by = ey - 14;
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = AIM_INK;
+  ctx.strokeText(label, bx, by);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(label, bx, by);
+  ctx.restore();
+}
+
 const RECOIL_MS = 180;
 /** Fração do caminho até a inclinação-alvo percorrida a cada quadro. */
 const TILT_EASE = 0.2;
@@ -268,21 +371,21 @@ function drawPlayer(
     ctx.fillStyle = "#fde047";
     ctx.fill();
 
-    // Guia de mira: linha pontilhada que sai da boca do canhão, na direção real do disparo.
-    const aim = (p.aimAngle * Math.PI) / 180;
-    const m = muzzlePoint(p);
-    ctx.beginPath();
-    ctx.moveTo(m.x, m.y);
-    ctx.lineTo(x + dir * Math.cos(aim) * 120, y - Math.sin(aim) * 120);
-    ctx.setLineDash([4, 6]);
-    ctx.strokeStyle = "rgba(253,224,71,0.85)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.setLineDash([]);
+    // Mira de alto contraste: só para quem está jogando (e para ninguém mais).
+    if (isLocal) drawAimGuide(ctx, p, dir, nowMs);
   }
 
   // Sombra sob os pés: plana, não gira com a rampa.
   drawPixelShadow(ctx, x, feetY + 1, R * 0.9);
+
+  // 2v2: anel na cor do time sob os pés, para não confundir aliado e adversário com o mesmo avatar.
+  if (p.team) {
+    ctx.beginPath();
+    ctx.ellipse(x, feetY + 3, R + 4, 5, 0, 0, TAU);
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
 
   if (d.sprite) {
     drawSpriteBody(ctx, x, feetY, dir, d);
@@ -311,8 +414,9 @@ function drawPlayer(
   ctx.fillRect(barX, barY, barWidth, barHeight);
   ctx.fillStyle = ratio > 0.5 ? "#22c55e" : ratio > 0.25 ? "#eab308" : "#ef4444";
   ctx.fillRect(barX, barY, barWidth * ratio, barHeight);
-  ctx.strokeStyle = "#0f172a";
-  ctx.lineWidth = 1;
+  // Contorno da barra na cor do time (2v2): mesmo com avatares iguais, o time fica visível.
+  ctx.strokeStyle = p.team ? p.color : "#0f172a";
+  ctx.lineWidth = p.team ? 2 : 1;
   ctx.strokeRect(barX, barY, barWidth, barHeight);
 
   if (!p.connected) {
@@ -399,7 +503,8 @@ function drawProceduralBody(ctx: CanvasRenderingContext2D, p: MatchPlayerState, 
 function drawCannon(ctx: CanvasRenderingContext2D, p: MatchPlayerState, dir: number, d: PlayerDraw): void {
   const a = (p.aimAngle * Math.PI) / 180;
   ctx.save();
-  ctx.translate(p.x, p.y);
+  // Desce o canhão para a altura das mãos dos chibis: o cano não cobre o rosto.
+  ctx.translate(p.x, p.y + CANNON_DROP_PX);
   ctx.scale(dir, 1);
   ctx.rotate(-a);
   ctx.translate(-d.recoil, 0);
@@ -441,14 +546,63 @@ function locate(points: readonly TrajectoryPoint[], t: number): { x: number; y: 
   return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
 }
 
+const POWER_FIRE_COLORS = ["#fde047", "#fb923c", "#ef4444", "#7f1d1d"];
+const POWER_AURA_COLORS = ["#fde047", "#fb923c", "#ef4444"];
+/** Rastro do Power é mais longo que o do tiro comum. */
+const POWER_TRAIL_SECONDS = 0.8;
+
+/** Rastro de fogo em blocos 4x4 e 6x6, com faíscas soltas. Mais quente perto da cabeça. */
+function drawFireTrail(
+  ctx: CanvasRenderingContext2D,
+  trail: ReadonlyArray<{ x: number; y: number }>,
+  elapsed: number,
+): void {
+  const n = trail.length;
+  const shift = Math.floor(elapsed * 20);
+  trail.forEach((p, i) => {
+    const heat = (i + 1) / (n + 1);
+    const size = heat > 0.5 ? 6 : 4;
+    ctx.globalAlpha = 0.3 + heat * 0.6;
+    ctx.fillStyle = POWER_FIRE_COLORS[(i + shift) % POWER_FIRE_COLORS.length];
+    ctx.fillRect(snap(p.x) - size / 2, snap(p.y) - size / 2 - (i % 2) * 2, size, size);
+    if (i % 3 === 0) {
+      ctx.fillStyle = "#fef3c7";
+      ctx.fillRect(snap(p.x + ((i * 7) % 9) - 4), snap(p.y - 6 - ((i * 5) % 8)), PIXEL, PIXEL);
+    }
+  });
+  ctx.globalAlpha = 1;
+}
+
+/** Aura do Power armado: brasas pixel art subindo pela borda do personagem. Desenhada antes dele. */
+function drawPowerAura(ctx: CanvasRenderingContext2D, p: MatchPlayerState, nowMs: number): void {
+  const count = 12;
+  const shift = Math.floor(nowMs / 120);
+  ctx.save();
+  for (let i = 0; i < count; i++) {
+    const phase = (nowMs / 700 + i / count) % 1;
+    const angle = (i / count) * TAU;
+    const x = p.x + Math.cos(angle) * (R + 4);
+    const y = p.y + Math.sin(angle) * (R + 4) - phase * 26;
+    const size = i % 3 === 0 ? 6 : 4;
+    ctx.globalAlpha = (1 - phase) * 0.9;
+    ctx.fillStyle = POWER_AURA_COLORS[(i + shift) % POWER_AURA_COLORS.length];
+    ctx.fillRect(snap(x) - size / 2, snap(y) - size / 2, size, size);
+  }
+  ctx.restore();
+}
+
 function drawProjectile(ctx: CanvasRenderingContext2D, shot: ShotAnim, now: number): void {
-  const { projectile, startedAt } = shot;
+  const { projectile, startedAt, power } = shot;
   const elapsed = Math.max(0, now - startedAt) / 1000;
   const head = locate(projectile.trajectory, elapsed);
 
   // Rastro: pontos dos últimos TRAIL_SECONDS, até a cabeça.
   const trail = projectile.trajectory.filter((p) => p.t <= elapsed && p.t >= elapsed - TRAIL_SECONDS);
   ctx.save();
+  if (power && projectile.kind !== "teleport") {
+    const fireTrail = projectile.trajectory.filter((p) => p.t <= elapsed && p.t >= elapsed - POWER_TRAIL_SECONDS);
+    drawFireTrail(ctx, fireTrail, elapsed);
+  }
   if (projectile.kind === "teleport" && trail.length > 1) {
     // Avião: rastro branco-ciano contínuo.
     ctx.beginPath();
@@ -505,12 +659,27 @@ function drawProjectile(ctx: CanvasRenderingContext2D, shot: ShotAnim, now: numb
     ctx.fill();
     ctx.stroke();
   } else {
-    // Bala de canhão em pixel art: núcleo escuro metálico com brilho branco; boosted é avermelhada.
-    const boosted = projectile.kind === "boosted";
-    pixelDisc(ctx, head.x, head.y, PROJECTILE_RADIUS + 3, [
-      [0.45, boosted ? "#fecdd3" : "#ffffff"],
-      [1, boosted ? "#9f1239" : "#1e293b"],
-    ]);
+    if (power) {
+      // Munição do Power: ~50% maior, núcleo incandescente e halo de fogo que oscila.
+      const r = (PROJECTILE_RADIUS + 3) * POWER_PROJECTILE_SCALE;
+      const flicker = 1 + 0.15 * Math.sin(elapsed * 40);
+      pixelDisc(ctx, head.x, head.y, r * 1.5 * flicker, [
+        [0.5, "#fde047"],
+        [1, "#ef4444"],
+      ]);
+      pixelDisc(ctx, head.x, head.y, r, [
+        [0.45, "#ffffff"],
+        [0.8, "#fde047"],
+        [1, "#f97316"],
+      ]);
+    } else {
+      // Bala de canhão em pixel art: núcleo escuro metálico com brilho branco; boosted é avermelhada.
+      const boosted = projectile.kind === "boosted";
+      pixelDisc(ctx, head.x, head.y, PROJECTILE_RADIUS + 3, [
+        [0.45, boosted ? "#fecdd3" : "#ffffff"],
+        [1, boosted ? "#9f1239" : "#1e293b"],
+      ]);
+    }
   }
   ctx.restore();
 }
@@ -745,7 +914,6 @@ function recoilFor(p: MatchPlayerState, effects: EffectsFrame): number {
 /** Pose do personagem neste quadro: respiração, pulinho ao andar e recuo do disparo. */
 function poseFor(
   p: MatchPlayerState,
-  index: number,
   nowMs: number,
   effects: EffectsFrame,
   assets: PixelAssets,
@@ -761,9 +929,8 @@ function poseFor(
   lastX.set(p.playerId, p.x);
   const walking = nowMs < (walkUntil.get(p.playerId) ?? 0);
 
-  // Vermelho ou azul pelo time; em FFA, alterna por posição na lista.
-  const blue = p.team ? p.team === "BLUE" : index % 2 === 1;
-  const sprite = blue ? assets.gunnerBlue : assets.gunnerRed;
+  // Sprite do avatar escolhido. O time aparece em anel e barra (cor do time), não no sprite.
+  const sprite = avatarSprite(assets, p.avatarId);
 
   const wobble = walking ? 3 * (Math.PI / 180) * Math.sin(nowMs / 110 + phase) : 0;
   return {
@@ -809,11 +976,12 @@ export function renderArena(
   for (const player of state.players) {
     if (!player.alive && player.y <= WORLD_HEIGHT) drawDeadMarker(ctx, player);
   }
-  for (const [index, player] of state.players.entries()) {
+  for (const player of state.players) {
     if (!player.alive) continue;
-    const draw = poseFor(player, index, nowMs, effects, assets);
+    const draw = poseFor(player, nowMs, effects, assets);
     const isLocal = player.playerId === localPlayerId;
     const isActive = player.playerId === state.activePlayerId && state.turnPhase === "AIMING";
+    if (player.powerArmed) drawPowerAura(ctx, player, nowMs);
     drawPlayer(ctx, player, isLocal, isActive, nowMs, draw);
     drawHitFlash(ctx, player, effects);
   }

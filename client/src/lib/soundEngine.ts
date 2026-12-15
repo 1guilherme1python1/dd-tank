@@ -314,8 +314,15 @@ export function playHeal(): void {
 // Disparos, explosões e impactos
 // ---------------------------------------------------------------------------
 
-export function playShoot(kind: ShootKind): void {
+export function playShoot(kind: ShootKind, power = false): void {
   play((g, t) => {
+    if (power && kind !== "teleport") {
+      // Canhão do Power: thump mais grave e um chiado de fogo por cima.
+      tone(g, t, { type: "sine", dur: 0.3, hz: 110, to: 45, gain: 0.7 });
+      tone(g, t, { type: "square", dur: 0.09, hz: 900, to: 220, gain: 0.1 });
+      noise(g, t, { dur: 0.35, gain: 0.35, filter: "bandpass", sweep: [[1400, 0], [600, 0.3]], q: 0.8 });
+      return;
+    }
     if (kind === "teleport") {
       // Whoosh de papel e vento.
       noise(g, t, { dur: 0.5, gain: 0.25, filter: "bandpass", sweep: [[400, 0], [2400, 0.4]], q: 1.2 });
@@ -349,6 +356,27 @@ export function playExplosion(kind: ExplosionKind): void {
     // Detritos: estalo curto.
     noise(g, t, { at: 0.01, dur: 0.09, gain: 0.3, filter: "highpass", sweep: [[3000, 0], [900, 0.08]] });
     if (boosted) tone(g, t, { type: "triangle", dur: 0.9, hz: 90, to: 28, gain: 0.5 });
+  });
+}
+
+/** Explosão do Power: mais grave e longa que a comum, com crepitar de brasas. */
+export function playPowerBoom(): void {
+  play((g, t) => {
+    tone(g, t, { type: "sine", dur: 1.1, hz: 110, to: 24, gain: 1.0, attack: 0.003 });
+    tone(g, t, { type: "triangle", dur: 1.0, hz: 80, to: 30, gain: 0.55 });
+    noise(g, t, { dur: 1.0, gain: 1.0, filter: "lowpass", sweep: [[380, 0], [2600, 0.08], [160, 0.9]] });
+    for (let i = 0; i < 5; i++) {
+      noise(g, t, { at: 0.1 + i * 0.09, dur: 0.05, gain: 0.18, filter: "highpass", sweep: [[3500, 0], [1500, 0.04]] });
+    }
+  });
+}
+
+/** Ignição do Power: subida rápida e um estalo de chama ao armar o medalhão. */
+export function playPowerIgnite(): void {
+  play((g, t) => {
+    tone(g, t, { type: "sawtooth", dur: 0.35, hz: 220, to: 880, gain: 0.12 });
+    noise(g, t, { dur: 0.3, gain: 0.3, filter: "bandpass", sweep: [[800, 0], [3200, 0.25]], q: 1.4 });
+    [1046.5, 1318.5, 1568].forEach((hz, i) => tone(g, t, { type: "square", at: 0.22 + i * 0.06, dur: 0.12, hz, gain: 0.08 }));
   });
 }
 

@@ -1,12 +1,16 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   AVAILABLE_MAPS,
+  type AuthUser,
+  type AvatarId,
   type MatchHistoryEntry,
   type MeResponse,
   type PlayerProfileStats,
 } from "@ddtank/shared";
 import { authApi, ApiError } from "../lib/authApi";
 import type { StoredAccount } from "../lib/session";
+import AvatarPicker from "./AvatarPicker";
+import PixelPortrait from "./PixelPortrait";
 import { GameButton, GoldFrame, Plaque } from "./gameTheme";
 
 type Tab = "profile" | "ranking" | "history";
@@ -14,6 +18,8 @@ type Tab = "profile" | "ranking" | "history";
 interface Props {
   account: StoredAccount;
   onClose(): void;
+  /** Avatar trocado com sucesso: quem chama atualiza a conta guardada na sessão. */
+  onAvatarChanged(user: AuthUser): void;
 }
 
 const MAP_NAME = Object.fromEntries(AVAILABLE_MAPS.map((m) => [m.id, m.name]));
@@ -23,7 +29,7 @@ const MODE_NAME = { "2v2": "2 contra 2", ffa: "Todos contra Todos" } as const;
 const errorText = (err: unknown) => (err instanceof ApiError ? err.message : "Não foi possível carregar agora.");
 
 /** Modal "Hall da Fama & Histórico": perfil, ranking e partidas recentes. */
-export default function ProfileRankingModal({ account, onClose }: Props) {
+export default function ProfileRankingModal({ account, onClose, onAvatarChanged }: Props) {
   const [tab, setTab] = useState<Tab>("profile");
 
   return (
@@ -50,7 +56,9 @@ export default function ProfileRankingModal({ account, onClose }: Props) {
           </div>
 
           <div className="parchment min-h-[320px] overflow-y-auto p-5 text-[#3b2314]">
-            {tab === "profile" && <ProfileTab token={account.token} />}
+            {tab === "profile" && (
+              <ProfileTab token={account.token} avatarId={account.user.avatarId} onAvatarChanged={onAvatarChanged} />
+            )}
             {tab === "ranking" && <RankingTab selfId={account.user.id} />}
             {tab === "history" && <HistoryTab token={account.token} selfId={account.user.id} />}
           </div>
@@ -95,8 +103,33 @@ function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   return { data, error };
 }
 
-function ProfileTab({ token }: { token: string }) {
+function ProfileTab({
+  token,
+  avatarId,
+  onAvatarChanged,
+}: {
+  token: string;
+  avatarId: AvatarId;
+  onAvatarChanged(user: AuthUser): void;
+}) {
   const { data, error } = useLoad<MeResponse>(() => authApi.me(token), [token]);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  async function changeAvatar(next: AvatarId) {
+    if (next === avatarId || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const res = await authApi.updateAvatar(token, { avatarId: next });
+      onAvatarChanged(res.user);
+    } catch (err) {
+      setSaveError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (error) return <p className="font-bold text-rose-700">{error}</p>;
   if (!data) return <p className="font-semibold text-[#5b3a1f]">Carregando perfil...</p>;
 
@@ -113,9 +146,19 @@ function ProfileTab({ token }: { token: string }) {
   ];
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-lg font-black">
-        {data.user.displayName} <span className="text-sm font-semibold text-[#8a5a2b]">@{data.user.username}</span>
-      </p>
+      <div className="flex flex-wrap items-start gap-4">
+        <PixelPortrait avatarId={avatarId} color="#fbbf24" size={96} />
+        <div className="flex min-w-[220px] flex-1 flex-col gap-2">
+          <p className="text-lg font-black">
+            {data.user.displayName} <span className="text-sm font-semibold text-[#8a5a2b]">@{data.user.username}</span>
+          </p>
+          <p className="font-label text-[13px] text-[#8a5a2b]">Trocar personagem:</p>
+          <div className="max-w-[260px]">
+            <AvatarPicker value={avatarId} onChange={changeAvatar} disabled={saving} />
+          </div>
+          {saveError && <p className="text-sm font-bold text-rose-700">{saveError}</p>}
+        </div>
+      </div>
       {s.matchesPlayed === 0 && (
         <p className="text-sm font-semibold text-[#5b3a1f]">Nenhuma partida ainda. Entre no Salão e comece a jogar!</p>
       )}

@@ -33,7 +33,7 @@ export function GameButton({
   );
 }
 
-export type PixelTone = "gold" | "royal" | "ruby" | "wood";
+export type PixelTone = "gold" | "royal" | "ruby" | "wood" | "emerald" | "amber";
 
 /** Botão arcade pixel art (chanfro duro, afunda ao clicar). Usado no HUD da arena. */
 export function PixelButton({

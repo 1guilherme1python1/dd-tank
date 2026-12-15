@@ -147,13 +147,14 @@ describe("ações do turno", () => {
     assert.equal(playerOf(match, s.activePlayerId!).moveEnergy, 100);
   });
 
-  it("a mira é limitada entre -20 e 85 graus e rejeita valores inválidos", () => {
+  it("a mira fica dentro da janela do jogador (minAimAngle..maxAimAngle) e rejeita valores inválidos", () => {
     const { match } = setup(["Ana", "Beto"]);
     const id = activeId(match);
+    const { minAimAngle, maxAimAngle } = playerOf(match, id);
     must(match.aim(id, 300));
-    assert.equal(playerOf(match, id).aimAngle, 85);
+    assert.equal(playerOf(match, id).aimAngle, maxAimAngle);
     must(match.aim(id, -50));
-    assert.equal(playerOf(match, id).aimAngle, -20);
+    assert.equal(playerOf(match, id).aimAngle, minAimAngle);
     must(match.aim(id, 30));
     assert.equal(playerOf(match, id).aimAngle, 30);
     assert.match(errorText(match.aim(id, Number.NaN)), /inválido/);
@@ -186,12 +187,19 @@ describe("ações do turno", () => {
     }
     assert.equal(playerOf(match, first).moveEnergy, 0);
 
+    // Sem energia: andar para o lado já virado é bloqueado; virar para o outro lado é de graça.
+    const facing = playerOf(match, first).facing;
+    const xBefore = playerOf(match, first).x;
     clock.advance(MOVE_MIN_INTERVAL_MS);
-    assert.match(errorText(match.move(first, direction)), /energia/);
+    assert.match(errorText(match.move(first, facing)), /energia/);
+    clock.advance(MOVE_MIN_INTERVAL_MS);
+    must(match.move(first, facing === "right" ? "left" : "right"));
+    assert.equal(playerOf(match, first).x, xBefore);
+    assert.equal(playerOf(match, first).moveEnergy, 0);
 
+    // Por delay (não por rodízio): passa a vez até o primeiro voltar a jogar, e aí a energia volta cheia.
     must(match.passTurn(first));
-    const second = activeId(match);
-    must(match.passTurn(second));
+    for (let i = 0; i < 8 && activeId(match) !== first; i++) must(match.passTurn(activeId(match)));
     assert.equal(activeId(match), first);
     assert.equal(playerOf(match, first).moveEnergy, 100);
   });

@@ -38,6 +38,8 @@ export interface MatchActions {
   fire(payload: FireShotPayload): Promise<string | null>;
   /** Usa o Kit Médico ou arma/desarma um modificador para o próximo tiro. */
   toggleItem(itemId: ItemId): Promise<string | null>;
+  /** Arma o Power (POW) com o medalhão cheio. Consumido pelo próximo disparo normal. */
+  activatePower(): Promise<string | null>;
   /** Verdadeiro enquanto W/S estão pressionados: impede a mira de ser sobrescrita pelo servidor. */
   setAimHold(held: boolean): void;
   /** Mostra já na tela a mira do jogador da vez (otimista; o servidor confirma depois). */
@@ -166,6 +168,8 @@ export function useMatchState() {
                 serverTime: turn.serverTime,
                 wind: turn.wind,
                 players: turn.players,
+                isExtraTurn: turn.isExtraTurn,
+                turnOrderPreview: turn.turnOrderPreview,
               },
             }
           : prev,
@@ -217,6 +221,7 @@ export function useMatchState() {
       passTurn: () => send((ack) => socket.emit(SOCKET_EVENTS.MATCH_PASS_TURN, ack)),
       fire: (payload) => send((ack) => socket.emit(SOCKET_EVENTS.MATCH_FIRE, payload, ack)),
       toggleItem: (itemId) => send((ack) => socket.emit(SOCKET_EVENTS.MATCH_TOGGLE_ITEM, { itemId }, ack)),
+      activatePower: () => send((ack) => socket.emit(SOCKET_EVENTS.MATCH_ACTIVATE_POWER, ack)),
       setAimHold: (held) => {
         aimHoldRef.current = held;
       },

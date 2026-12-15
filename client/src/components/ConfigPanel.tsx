@@ -11,7 +11,7 @@ import {
 } from "@ddtank/shared";
 import { ITEM_KEYS } from "../lib/itemKeys";
 import ItemIcon from "./ItemIcon";
-import { Plaque, WoodPanel } from "./gameTheme";
+import { PixelButton } from "./gameTheme";
 
 const MODE_LABEL: Record<GameMode, string> = { "2v2": "2v2", ffa: "Todos contra Todos" };
 
@@ -24,7 +24,7 @@ interface Props {
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
-      <span className="font-display text-xs font-semibold uppercase tracking-wider text-[#e9d3a6]/80">{label}</span>
+      <span className="font-label text-[13px] uppercase tracking-wide text-[#e9d3a6]/90">{label}</span>
       <div className="flex flex-wrap gap-2">{children}</div>
     </div>
   );
@@ -45,25 +45,27 @@ function Seg({
   title?: string;
 }) {
   return (
-    <button
-      type="button"
-      className={`seg ${active ? "seg-on" : ""}`}
+    <PixelButton
+      tone={active ? "gold" : "wood"}
+      small
       disabled={disabled}
       onClick={onClick}
       title={title}
       aria-pressed={active}
     >
       {children}
-    </button>
+    </PixelButton>
   );
 }
 
 /** Configuração da partida. Visível para todos; só o admin edita. */
 export default function ConfigPanel({ config, editable, onChange }: Props) {
   return (
-    <WoodPanel className="flex flex-col gap-4 p-4">
+    <section className="pixel-panel lobby-panel flex flex-col gap-3 p-4">
       <div className="flex items-center justify-between gap-2">
-        <Plaque className="text-sm">Regras da partida</Plaque>
+        <span className="pixel-font text-[10px] text-[#fde68a]" style={{ textShadow: "1px 1px 0 #1b0d06" }}>
+          Regras da partida
+        </span>
         {!editable && <span className="text-xs text-[#e9d3a6]/70">Somente o admin edita</span>}
       </div>
 
@@ -123,8 +125,8 @@ export default function ConfigPanel({ config, editable, onChange }: Props) {
       )}
 
       {/* Mochila: os 4 itens do catálogo com a carga inicial de cada um. */}
-      <div className="flex flex-col gap-2 border-t border-[#6e4421] pt-4">
-        <span className="font-display text-xs font-semibold uppercase tracking-wider text-[#e9d3a6]/80">Mochila</span>
+      <div className="flex flex-col gap-2 border-t-2 border-[#1b0d06] pt-3">
+        <span className="font-label text-[13px] uppercase tracking-wide text-[#e9d3a6]/90">Mochila</span>
         <div className="grid grid-cols-4 gap-2">
           {ITEM_IDS.map((id) => {
             const info = ITEM_CATALOG[id];
@@ -132,19 +134,19 @@ export default function ConfigPanel({ config, editable, onChange }: Props) {
               <div
                 key={id}
                 title={`${info.name}: ${info.description} (tecla ${ITEM_KEYS[id]})`}
-                className="relative flex flex-col items-center gap-1 rounded-lg border-2 border-[#c8963e] bg-[#1f1008] px-1 py-2 text-center"
+                className="pixel-panel-soft relative flex aspect-square flex-col items-center justify-center gap-1 p-1 text-center"
               >
                 <ItemIcon id={id} size={32} />
-                <span className="font-display text-[11px] font-bold leading-tight text-amber-100">{info.name}</span>
-                <span className="absolute -right-1.5 -top-1.5 rounded-full border border-[#fde047] bg-[#7c2d12] px-1.5 text-[10px] font-bold text-amber-100">
+                <span className="font-label text-[11px] leading-none text-amber-100">{info.name}</span>
+                <span className="pixel-font absolute -right-1.5 -top-1.5 border-2 border-[#1b0d06] bg-[#7c2d12] px-1 text-[7px] leading-none text-amber-100">
                   x{DEFAULT_ITEM_CHARGES[id]}
                 </span>
               </div>
             );
           })}
         </div>
-        <p className="text-xs text-[#e9d3a6]/60">Cargas iniciais. Durante seu turno, use as teclas 1 a 4.</p>
+        <p className="font-label text-[12px] text-[#e9d3a6]/70">Cargas iniciais. Durante seu turno, use as teclas 1 a 4.</p>
       </div>
-    </WoodPanel>
+    </section>
   );
 }

@@ -5,6 +5,7 @@ import type {
   MatchHistoryEntry,
   MatchOutcome,
   MatchWinnerType,
+  AvatarId,
   PlayerProfileStats,
   TeamColor,
 } from "@ddtank/shared";
@@ -86,6 +87,8 @@ export interface AppRepository {
   createUser(user: UserRecord): Promise<void>;
   findUserByUsername(username: string): Promise<UserRecord | null>;
   findUserById(id: string): Promise<AuthUser | null>;
+  /** Troca o avatar da conta. Lança se o usuário não existir. */
+  updateUserAvatar(userId: string, avatarId: AvatarId): Promise<void>;
   createSession(session: SessionRecord): Promise<void>;
   /** Usuário da sessão, só se a sessão existir e não tiver expirado em `now`. */
   findSessionUser(tokenHash: string, now: Date): Promise<AuthUser | null>;

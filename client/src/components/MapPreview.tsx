@@ -50,7 +50,7 @@ export default function MapPreview({ mapId }: { mapId: MapId }) {
       width={PREVIEW_W}
       height={PREVIEW_H}
       aria-label="Prévia do mapa"
-      className="block w-full rounded-lg border-2 border-[#6e4421]"
+      className="block w-full"
     />
   );
 }

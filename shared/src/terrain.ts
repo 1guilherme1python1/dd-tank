@@ -194,17 +194,13 @@ function hasSolidInBox(mask: Uint8Array, x0: number, x1: number, y0: number, y1:
  * (x, nextY) é o centro candidato; dir é +1 (direita) ou -1 (esquerda).
  */
 export function isWalkShaftClear(mask: Uint8Array, x: number, nextY: number, dir: 1 | -1): boolean {
+  void dir;
   const feetY = nextY + PLAYER_RADIUS;
   const chestY = nextY - 0.6 * PLAYER_RADIUS;
-  const centreHit = hasSolidInBox(mask, x - 2, x + 2, chestY, feetY - MAX_CLIMB_PX);
-  const frontHit = hasSolidInBox(
-    mask,
-    x + dir * (PLAYER_RADIUS - 1),
-    x + dir * PLAYER_RADIUS,
-    nextY - PLAYER_RADIUS,
-    chestY,
-  );
-  return !centreHit && !frontHit;
+  // Só o teto bloqueia: a faixa central (x ± 2) do peito até MAX_CLIMB_PX acima dos pés.
+  // A inclinação não é checada aqui: a busca de degrau (MICRO_CLIMB_PX por pixel) recusa o que é mais
+  // íngreme que MAX_WALK_SLOPE_DEG. A cabeça não bloqueia, então o personagem encosta nos pés na curva.
+  return !hasSolidInBox(mask, x - 2, x + 2, chestY, feetY - MAX_CLIMB_PX);
 }
 
 /** Corpo (círculo de raio PLAYER_RADIUS) sem terreno sólido na posição (x, y). */
@@ -243,8 +239,8 @@ export function stepPlayerHorizontal(mask: Uint8Array, x: number, y: number, dir
   for (let i = 0; i < micro; i++) {
     const nx = cx + dir;
     const feetY = cy + PLAYER_RADIUS;
-    // Janela de degrau: do topo alcançável (MAX_CLIMB_PX acima dos pés) até MAX_CLIMB_PX abaixo.
-    const top = feetY - MAX_CLIMB_PX;
+    // Janela de degrau: MICRO_CLIMB_PX acima dos pés (inclinação máxima) até MAX_CLIMB_PX abaixo (descida).
+    const top = feetY - MICRO_CLIMB_PX;
     const support = findFootSupportY(mask, nx, top, feetY + MAX_CLIMB_PX);
     if (support === null) {
       // Sem chão ao alcance: se o corpo ainda não bate em nada, cai pela nova coluna.
@@ -265,9 +261,17 @@ export function stepPlayerHorizontal(mask: Uint8Array, x: number, y: number, dir
 }
 
 /** Distância horizontal (px) das amostras de terreno em x - dx e x + dx. */
-export const SLOPE_SAMPLE_DX = 10;
+export const SLOPE_SAMPLE_DX = 8;
+/** Inclinação máxima que o personagem sobe andando, em graus (acima disso, o terreno é parede). */
+export const MAX_WALK_SLOPE_DEG = 75;
+/**
+ * Subida máxima por pixel andado: tan(MAX_WALK_SLOPE_DEG) arredondado para cima. Como cada passo é de 1 px,
+ * é isso que limita a inclinação: um terreno mais íngreme sobe mais que isso por pixel e a busca de degrau
+ * não o encontra, então o passo para na parede.
+ */
+export const MICRO_CLIMB_PX = Math.ceil(Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180));
 /** Limite da inclinação do personagem e da mira em terreno íngreme, em graus. */
-export const MAX_TERRAIN_SLOPE_DEG = 45;
+export const MAX_TERRAIN_SLOPE_DEG = 65;
 /** Janela vertical (px) em torno dos pés onde a superfície é procurada. */
 const SLOPE_SEARCH_PX = 22;
 

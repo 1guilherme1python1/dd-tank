@@ -4,6 +4,8 @@ import type { ResolvedProjectile } from "@ddtank/shared";
 export interface ShotAnim {
   projectile: ResolvedProjectile;
   startedAt: number;
+  /** Munição do Power: maior, com rastro de fogo. */
+  power: boolean;
 }
 
 /**

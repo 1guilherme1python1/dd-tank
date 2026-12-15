@@ -162,18 +162,19 @@ export function calculateBlastDamages(
   shooter: { playerId: string; team: "RED" | "BLUE" | null },
   mode: GameMode,
   friendlyFire: boolean,
+  damageRadius: number = DAMAGE_RADIUS,
 ): BlastHit[] {
   const hits: BlastHit[] = [];
   for (const p of players) {
     if (!p.alive) continue;
     const distance = Math.max(0, Math.hypot(p.x - impact.x, p.y - impact.y) - PLAYER_RADIUS);
-    if (distance > DAMAGE_RADIUS) continue;
+    if (distance > damageRadius) continue;
 
     const isSelf = p.playerId === shooter.playerId;
     const isTeammate = mode === "2v2" && p.team !== null && p.team === shooter.team;
     if (!isSelf && isTeammate && !friendlyFire) continue;
 
-    const ratio = distance / DAMAGE_RADIUS;
+    const ratio = distance / damageRadius;
     const amount = Math.round(MAX_DIRECT_DAMAGE - (MAX_DIRECT_DAMAGE - MIN_SPLASH_DAMAGE) * ratio);
     hits.push({ playerId: p.playerId, amount });
   }

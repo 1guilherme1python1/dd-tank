@@ -1,30 +1,32 @@
 import { useEffect, useRef } from "react";
-import { usePixelAssets, type PixelSprite } from "../lib/pixelAssets";
+import type { AvatarId } from "@ddtank/shared";
+import { avatarSprite, usePixelAssets, type PixelSprite } from "../lib/pixelAssets";
 import PlayerAvatar from "./PlayerAvatar";
 
 interface Props {
-  /** Time do jogador; decide qual sprite (vermelho ou azul) aparece. Sem time (FFA), usa a cor do jogador. */
-  team: "RED" | "BLUE" | null;
-  /** Cor do jogador, usada no fundo quando não há sprite e no selo do FFA. */
+  /** Avatar escolhido pelo jogador: decide o rosto mostrado. */
+  avatarId: AvatarId;
+  /** Cor do jogador, usada no fundo e no avatar SVG de reserva. */
   color: string;
   size: number;
 }
 
-/** Recorte quadrado da cabeça do sprite, com zoom inteiro e sem suavização. */
+/** Recorte quadrado da cabeça do sprite (topo), com zoom inteiro e sem suavização. */
 function drawHead(canvas: HTMLCanvasElement, sprite: PixelSprite): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const side = sprite.width;
+  const side = Math.min(sprite.width, sprite.height);
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(sprite.canvas, 0, 0, side, side, 0, 0, canvas.width, canvas.height);
 }
 
-/** Retrato em moldura de latão, com o rosto do próprio sprite do jogador (ou o chibi SVG antigo). */
-export default function PixelPortrait({ team, color, size }: Props) {
+/** Retrato em moldura de latão, com o rosto do avatar escolhido (ou o chibi SVG se nada carregou). */
+export default function PixelPortrait({ avatarId, color, size }: Props) {
   const assets = usePixelAssets();
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const sprite = team === "BLUE" ? assets.gunnerBlue : assets.gunnerRed;
+  const sprite = avatarSprite(assets, avatarId);
+  const loading = assets.version === 0;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -42,7 +44,9 @@ export default function PixelPortrait({ team, color, size }: Props) {
       }}
     >
       <div className="relative h-full w-full overflow-hidden" style={{ background: `${color}55` }}>
-        {sprite ? (
+        {loading ? (
+          <div className="h-full w-full" />
+        ) : sprite ? (
           <canvas
             ref={canvasRef}
             width={size - 6}

@@ -2,6 +2,7 @@ import {
   BLAST_RADIUS,
   DAMAGE_RADIUS,
   PLAYER_RADIUS,
+  POWER_SPLASH_MULTIPLIER,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   type MapId,
@@ -14,6 +15,7 @@ import {
   playExplosion,
   playFallAbyss,
   playShoot,
+  playPowerBoom,
   playTeleportArrive,
 } from "./soundEngine";
 
@@ -84,6 +86,8 @@ interface Flight {
   projectile: ResolvedProjectile;
   /** performance.now() em que o projétil é lançado (disparo + atraso). */
   startedAt: number;
+  /** Disparo do Power (isPowerShot do servidor). Vale para todos os projéteis do disparo. */
+  power: boolean;
   /** Já saiu do canhão (muzzle, som e, no avião, anel de partida). */
   started: boolean;
 }
@@ -113,7 +117,12 @@ export class ShotDirector {
   start(payload: MatchShotFiredPayload, now: number): void {
     this.flush(now);
     for (const projectile of payload.projectiles) {
-      this.flights.push({ projectile, startedAt: now + projectile.launchDelayMs, started: false });
+      this.flights.push({
+        projectile,
+        startedAt: now + projectile.launchDelayMs,
+        started: false,
+        power: payload.isPowerShot === true,
+      });
     }
   }
 
@@ -123,7 +132,7 @@ export class ShotDirector {
     this.flights = [];
     for (const flight of pending) {
       if (!flight.started) this.launch(flight, now);
-      this.land(flight.projectile, now);
+      this.land(flight.projectile, now, flight.power);
     }
   }
 
@@ -163,13 +172,13 @@ export class ShotDirector {
     const landed = this.flights.filter((f) => now - f.startedAt >= f.projectile.flightDurationMs);
     if (landed.length > 0) {
       this.flights = this.flights.filter((f) => !landed.includes(f));
-      for (const flight of landed) this.land(flight.projectile, now);
+      for (const flight of landed) this.land(flight.projectile, now, flight.power);
     }
 
     this.fx = this.fx.filter((fx) => now - fx.at < lifetime(fx));
     const shots: ShotAnim[] = this.flights
       .filter((f) => now >= f.startedAt)
-      .map((f) => ({ projectile: f.projectile, startedAt: f.startedAt }));
+      .map((f) => ({ projectile: f.projectile, startedAt: f.startedAt, power: f.power }));
     return { now, shots, fx: this.fx };
   }
 
@@ -183,18 +192,18 @@ export class ShotDirector {
     const dy = next.y - origin.y;
     const len = Math.hypot(dx, dy) || 1;
     this.fx.push({ kind: "muzzle", x: origin.x, y: origin.y, dx: dx / len, dy: dy / len, at });
-    playShoot(projectile.kind);
+    playShoot(projectile.kind, flight.power);
     if (projectile.kind === "teleport") {
       this.fx.push({ kind: "ring", x: origin.x, y: origin.y, color: TELEPORT_RING_COLOR, at });
     }
   }
 
-  private land(projectile: ResolvedProjectile, now: number): void {
+  private land(projectile: ResolvedProjectile, now: number, power: boolean): void {
     this.apply(projectile);
-    this.spawnEffects(projectile, now);
+    this.spawnEffects(projectile, now, power);
   }
 
-  private spawnEffects(projectile: ResolvedProjectile, now: number): void {
+  private spawnEffects(projectile: ResolvedProjectile, now: number, power: boolean): void {
     const { impact, damages, playersAfter, kind, teleportedTo } = projectile;
 
     if (kind === "teleport") {
@@ -218,7 +227,7 @@ export class ShotDirector {
 
     const boosted = kind === "boosted";
     const killed = damages.some((d) => d.killed);
-    if (impact.type !== "OUT_OF_BOUNDS") this.spawnExplosion(impact, boosted, killed, now);
+    if (impact.type !== "OUT_OF_BOUNDS") this.spawnExplosion(impact, boosted, killed, now, power);
 
     for (const hit of damages) {
       const player = playersAfter.find((p) => p.playerId === hit.playerId);
@@ -232,7 +241,8 @@ export class ShotDirector {
       };
 
       if (hit.amount > 0) {
-        push(`-${hit.amount}${boosted ? "!" : ""}`, boosted ? "#fb923c" : "#fca5a5", boosted);
+        const marks = power ? "!!" : boosted ? "!" : "";
+        push(`-${hit.amount}${marks}`, power ? "#fde047" : boosted ? "#fb923c" : "#fca5a5", boosted || power);
         this.fx.push({ kind: "hit", playerId: hit.playerId, color: hit.killed ? "#ef4444" : "#ffffff", at: now });
         playDamageHit(hit.killed);
       }
@@ -246,19 +256,34 @@ export class ShotDirector {
   }
 
   /** Explosão em camadas: flash, bola de fogo, onda, tremor, detritos, fumaça e faíscas. */
-  private spawnExplosion(impact: { x: number; y: number }, boosted: boolean, killed: boolean, now: number): void {
+  private spawnExplosion(
+    impact: { x: number; y: number },
+    boosted: boolean,
+    killed: boolean,
+    now: number,
+    power: boolean,
+  ): void {
     const { x, y } = impact;
-    const scale = boosted ? 1.3 : 1;
-    const strong = boosted || killed;
+    // Power: explosão ~50% maior, com dupla onda de choque (a segunda vem logo depois).
+    const scale = power ? 1.5 : boosted ? 1.3 : 1;
+    const strong = boosted || power || killed;
     const seed = x * 0.37 + y;
 
     this.fx.push({ kind: "flash", x, y, at: now });
     this.fx.push({ kind: "fireball", x, y, radius: BLAST_RADIUS * scale, at: now });
-    this.fx.push({ kind: "shockwave", x, y, radius: DAMAGE_RADIUS, at: now });
-    this.fx.push({ kind: "shake", amount: strong ? 14 : 8, ms: strong ? SHAKE_STRONG_MS : SHAKE_MS, at: now });
+    this.fx.push({ kind: "shockwave", x, y, radius: DAMAGE_RADIUS * (power ? POWER_SPLASH_MULTIPLIER : 1), at: now });
+    if (power) {
+      this.fx.push({ kind: "shockwave", x, y, radius: DAMAGE_RADIUS * POWER_SPLASH_MULTIPLIER * 0.6, at: now + 120 });
+    }
+    this.fx.push({
+      kind: "shake",
+      amount: power ? 20 : strong ? 14 : 8,
+      ms: strong ? SHAKE_STRONG_MS : SHAKE_MS,
+      at: now,
+    });
 
     const palette = DEBRIS_COLORS[this.mapId];
-    const debrisCount = boosted ? 22 : 18;
+    const debrisCount = power ? 34 : boosted ? 22 : 18;
     for (let i = 0; i < debrisCount; i++) {
       const r1 = hash(seed + i * 1.7);
       const r2 = hash(seed + i * 3.1 + 0.5);
@@ -288,8 +313,12 @@ export class ShotDirector {
       });
     }
 
-    const emberCount = boosted ? 28 : 14;
-    const emberColors = boosted ? ["#fbbf24", "#ef4444"] : ["#fde047", "#fb923c"];
+    const emberCount = power ? 48 : boosted ? 28 : 14;
+    const emberColors = power
+      ? ["#fef9c3", "#fbbf24", "#f97316", "#ef4444"]
+      : boosted
+        ? ["#fbbf24", "#ef4444"]
+        : ["#fde047", "#fb923c"];
     for (let i = 0; i < emberCount; i++) {
       const r1 = hash(seed + i * 6.1 + 3);
       const r2 = hash(seed + i * 7.3 + 4);
@@ -306,7 +335,8 @@ export class ShotDirector {
       });
     }
 
-    playExplosion(boosted ? "boosted" : "standard");
+    if (power) playPowerBoom();
+    else playExplosion(boosted ? "boosted" : "standard");
   }
 }
 

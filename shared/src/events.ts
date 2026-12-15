@@ -58,6 +58,7 @@ export const SOCKET_EVENTS = {
   MATCH_PASS_TURN: "match:passTurn",
   MATCH_FIRE: "match:fire",
   MATCH_TOGGLE_ITEM: "match:toggleItem",
+  MATCH_ACTIVATE_POWER: "match:activatePower",
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -161,4 +162,5 @@ export interface ClientToServerEvents {
   [SOCKET_EVENTS.MATCH_PASS_TURN]: (ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.MATCH_FIRE]: (payload: FireShotPayload, ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.MATCH_TOGGLE_ITEM]: (payload: ToggleItemPayload, ack: (res: AckResponse) => void) => void;
+  [SOCKET_EVENTS.MATCH_ACTIVATE_POWER]: (ack: (res: AckResponse) => void) => void;
 }

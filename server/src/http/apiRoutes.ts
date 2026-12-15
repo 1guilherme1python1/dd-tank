@@ -7,6 +7,7 @@ import {
   type LeaderboardResponse,
   type MatchHistoryResponse,
   type MeResponse,
+  type UpdateAvatarResponse,
 } from "@ddtank/shared";
 import type { AccountService } from "../auth/accounts.js";
 import type { AppRepository } from "../db/types.js";
@@ -78,6 +79,16 @@ export function createApiRouter(deps: ApiDeps): Router {
       if (!token) return sendError(res, 401, "Sessão inválida ou expirada. Entre novamente.");
       await deps.accounts.logout(token);
       res.status(204).end();
+    }),
+  );
+
+  router.patch(
+    "/auth/avatar",
+    route(async (req, res) => {
+      const result = await deps.accounts.setAvatar(bearerToken(req), bodyOf(req));
+      if (!result.ok) return sendError(res, result.status, result.error);
+      const body: UpdateAvatarResponse = { user: result.value };
+      res.json(body);
     }),
   );
 

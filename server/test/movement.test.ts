@@ -111,8 +111,8 @@ describe("inclinação do terreno", () => {
   it("terreno plano: inclinação 0 e cone padrão", () => {
     const mask = surfaceMask(() => 500);
     assert.equal(computeTerrainSlopeDeg(mask, CENTER.x, CENTER.y), 0);
-    assert.deepEqual(getAimAngleBounds("right", 0), { min: -20, max: 85 });
-    assert.deepEqual(getAimAngleBounds("left", 0), { min: -20, max: 85 });
+    assert.deepEqual(getAimAngleBounds("right", 0), { min: 15, max: 65 });
+    assert.deepEqual(getAimAngleBounds("left", 0), { min: 15, max: 65 });
   });
 
   it("chão que desce para a direita dá sinal positivo (26,6°)", () => {
@@ -125,43 +125,46 @@ describe("inclinação do terreno", () => {
     assert.equal(computeTerrainSlopeDeg(mask, CENTER.x, CENTER.y), -26.6);
   });
 
-  it("cratera íngreme é limitada a ±45°", () => {
+  it("cratera íngreme usa a amostra de ±8 px: degrau de 30 px dá atan(30/16) ≈ 61,9°", () => {
     const up = surfaceMask((x) => (x < 300 ? 485 : 515));
-    assert.equal(computeTerrainSlopeDeg(up, CENTER.x, CENTER.y), 45);
+    assert.equal(computeTerrainSlopeDeg(up, CENTER.x, CENTER.y), 61.9);
     const down = surfaceMask((x) => (x < 300 ? 515 : 485));
-    assert.equal(computeTerrainSlopeDeg(down, CENTER.x, CENTER.y), -45);
+    assert.equal(computeTerrainSlopeDeg(down, CENTER.x, CENTER.y), -61.9);
   });
 
   it("borda sem chão do lado direito usa os pés como referência", () => {
     const mask = new Uint8Array(WORLD_WIDTH * WORLD_HEIGHT);
     for (let x = 0; x < 305; x++) for (let y = 500; y < WORLD_HEIGHT; y++) mask[y * WORLD_WIDTH + x] = 1;
-    // Lado esquerdo tem chão em 500; o direito é abismo, então vale o pé em 499: atan2(-1, 20) ≈ -2,9°.
-    assert.equal(computeTerrainSlopeDeg(mask, CENTER.x, CENTER.y), -2.9);
+    // Lado esquerdo tem chão em 500; o direito é abismo, então vale o pé em 499: atan2(-1, 16) ≈ -3,6°.
+    assert.equal(computeTerrainSlopeDeg(mask, CENTER.x, CENTER.y), -3.6);
   });
 
   it("sem chão nenhum na janela devolve 0", () => {
     assert.equal(computeTerrainSlopeDeg(new Uint8Array(WORLD_WIDTH * WORLD_HEIGHT), CENTER.x, CENTER.y), 0);
   });
 
-  it("o cone desloca pela inclinação no sentido em que o personagem olha", () => {
-    // Olhando morro acima: o cone sobe; morro abaixo: desce. A janela para em [-15, 90] no topo.
-    assert.deepEqual(getAimAngleBounds("right", -20), { min: -15, max: 90 });
-    assert.deepEqual(getAimAngleBounds("right", 20), { min: -40, max: 65 });
-    assert.deepEqual(getAimAngleBounds("left", 20), { min: -15, max: 90 });
+  it("a janela desloca pela inclinação no sentido em que o personagem olha", () => {
+    // Olhando morro acima a janela sobe (35°..85°); morro abaixo, desce (-5°..45°).
+    assert.deepEqual(getAimAngleBounds("right", -20), { min: 35, max: 85 });
+    assert.deepEqual(getAimAngleBounds("right", 20), { min: -5, max: 45 });
+    assert.deepEqual(getAimAngleBounds("left", 20), { min: 35, max: 85 });
   });
 
-  it("o cone nunca passa dos limites absolutos [-65, 90]", () => {
-    assert.deepEqual(getAimAngleBounds("right", 45), { min: -65, max: 40 });
-    assert.deepEqual(getAimAngleBounds("right", -45), { min: -15, max: 90 });
+  it("a janela nunca passa dos limites globais [-45, 130] e o deslocamento para em ±65°", () => {
+    assert.deepEqual(getAimAngleBounds("right", 45), { min: -30, max: 20 });
+    assert.deepEqual(getAimAngleBounds("right", -45), { min: 60, max: 110 });
+    // Inclinação máxima: a janela chega a [80, 130], com tiro de costas.
+    assert.deepEqual(getAimAngleBounds("right", -65), { min: 80, max: 130 });
+    assert.deepEqual(getAimAngleBounds("right", 65), { min: -45, max: 5 });
   });
 
-  it("o cone tem sempre 105° de largura (min < max, nunca abaixo de 80°) em qualquer inclinação", () => {
+  it("a janela tem sempre 50° de largura (min < max) em qualquer inclinação", () => {
     for (const facing of ["left", "right"] as const) {
       for (let slope = -MAX_TERRAIN_SLOPE_DEG; slope <= MAX_TERRAIN_SLOPE_DEG; slope += 1) {
         const b = getAimAngleBounds(facing, slope);
         assert.ok(b.min < b.max, `min < max falhou em ${facing} ${slope}°`);
-        assert.ok(b.max - b.min >= 80, `cone estreito demais em ${facing} ${slope}°`);
-        assert.ok(b.min >= -65 && b.max <= 90, `cone fora dos limites absolutos em ${facing} ${slope}°`);
+        assert.equal(b.max - b.min, 50, `largura errada em ${facing} ${slope}°`);
+        assert.ok(b.min >= -45 && b.max <= 130, `janela fora dos limites globais em ${facing} ${slope}°`);
       }
     }
   });
@@ -260,7 +263,8 @@ describe("movimento suave sobre o relevo", () => {
     const start = { x: 270, y: 481 };
 
     const res = walk(mask, start, "right", 10);
-    assert.ok(res.x <= 304 - PLAYER_RADIUS, `atravessou a parede: x=${res.x}`);
+    // Colisão pelos pés: o corpo pode encostar até ~12 px dentro da parede, mas não a atravessa.
+    assert.ok(res.x < 304, `atravessou a parede: x=${res.x}`);
     assert.ok(res.x >= start.x, "devia ter andado até a parede");
   });
 
@@ -302,7 +306,7 @@ describe("regressão: caminhada travada para a frente", () => {
     const start = { x: 270, y: 481 };
 
     const res = walk(mask, start, "right", 50);
-    assert.ok(res.x <= 304 - PLAYER_RADIUS, `atravessou a parede: x=${res.x}`);
+    assert.ok(res.x < 304, `atravessou a parede: x=${res.x}`);
     assert.ok(res.x >= start.x, "devia ter andado até a parede");
     assert.equal(res.y, start.y, "não devia ter escalado a parede");
   });

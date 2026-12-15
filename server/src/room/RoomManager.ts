@@ -1,6 +1,8 @@
 import {
+  DEFAULT_AVATAR_ID,
   DEFAULT_MATCH_CONFIG,
   RECONNECT_GRACE_MS,
+  type AvatarId,
   type MatchConfig,
   type Player,
   type RoomPhase,
@@ -20,11 +22,14 @@ export interface AccountIdentity {
   /** Id da conta. Também é o id do jogador na sala e na partida. */
   playerId: string;
   nickname: string;
+  /** Sprite da conta. Sem ele, entra com o avatar padrão. */
+  avatarId?: AvatarId;
 }
 
 interface Session {
   playerId: string;
   nickname: string;
+  avatarId: AvatarId;
   team: TeamColor | null;
   isAdmin: boolean;
   isReady: boolean;
@@ -108,6 +113,7 @@ export class RoomManager {
     return {
       id: s.playerId,
       nickname: s.nickname,
+      avatarId: s.avatarId,
       team: s.team,
       isAdmin: s.isAdmin,
       isReady: s.isReady,
@@ -134,7 +140,7 @@ export class RoomManager {
     }
 
     const existing = this.sessions.get(identity.playerId);
-    if (existing) return this.takeOver(socketId, existing);
+    if (existing) return this.takeOver(socketId, existing, identity.avatarId);
 
     const nickname = validateNickname(identity.nickname);
     if (!nickname.ok) return fail(nickname.error);
@@ -145,6 +151,7 @@ export class RoomManager {
     const session: Session = {
       playerId: identity.playerId,
       nickname: nickname.value,
+      avatarId: identity.avatarId ?? DEFAULT_AVATAR_ID,
       team: this.config.mode === "2v2" ? this.pickTeam() : null,
       isAdmin: false,
       isReady: false,
@@ -159,9 +166,11 @@ export class RoomManager {
   }
 
   /** A conta já está na sala: o novo socket assume a vaga e o antigo perde o vínculo. */
-  private takeOver(socketId: string, session: Session): Outcome<{ playerId: string }> {
+  private takeOver(socketId: string, session: Session, avatarId?: AvatarId): Outcome<{ playerId: string }> {
     if (session.socketId) this.socketToPlayer.delete(session.socketId);
     this.clearGrace(session);
+    // Reentrar com o perfil já trocado: o avatar novo vale na vaga existente.
+    if (avatarId) session.avatarId = avatarId;
     session.connected = true;
     session.socketId = socketId;
     this.socketToPlayer.set(socketId, session.playerId);

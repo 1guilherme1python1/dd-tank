@@ -1,5 +1,10 @@
 import {
   BLAST_RADIUS,
+  DAMAGE_RADIUS,
+  POWER_CRATER_MULTIPLIER,
+  POWER_DAMAGE_MULTIPLIER,
+  POWER_MAX_CHARGES,
+  POWER_SPLASH_MULTIPLIER,
   CRATER_DEFAULT_RADIUS,
   CRATER_MAX_RADIUS,
   CRATER_MIN_RADIUS,
@@ -16,7 +21,9 @@ import {
   MULTI_SHOT_COUNT,
   MULTI_SHOT_DELAY_MS,
   TURN_DISCONNECT_TIMEOUT_MS,
-  WIND_MAX,
+  DELAY_COSTS,
+  ITEM_ENERGY_COSTS,
+  MAP_WIND_LIMITS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   calculateBlastDamages,
@@ -37,6 +44,7 @@ import {
   type Crater,
   type Facing,
   type GameMode,
+  type ItemId,
   type MapId,
   type MatchPlayerState,
   type MatchPlayerStats,
@@ -55,6 +63,13 @@ import type { Outcome } from "../room/RoomManager.js";
 import { planSpawns, type SpawnAssignment } from "./layout.js";
 
 const fail = (error: string) => ({ ok: false as const, error });
+
+/** Delay de cada modificador, cobrado quando ele é usado num disparo. */
+const MODIFIER_DELAY: Partial<Record<ItemId, number>> = {
+  double_shot: DELAY_COSTS.doubleShot,
+  damage_boost: DELAY_COSTS.damageBoost,
+  teleport: DELAY_COSTS.teleport,
+};
 
 /** Relógio e timers injetáveis: os testes usam um relógio falso, sem dormir de verdade. */
 export interface MatchClock {
@@ -168,6 +183,12 @@ interface ActiveMatch {
   resolveTimer: unknown | null;
   lastMoveAt: Map<string, number>;
   friendlyFire: boolean;
+  /** Custos do turno em andamento, somados ao delay de quem agiu ao encerrar o turno. */
+  actionDelay: number;
+  itemDelay: number;
+  moveSpent: number;
+  /** Verdadeiro se o jogador da vez também jogou no turno anterior. */
+  isExtraTurn: boolean;
 }
 
 /** Resultado de um projétil: o registro público e se acertou algum inimigo. */
@@ -227,6 +248,8 @@ export class MatchManager {
       winner: a.winner ? { ...a.winner } : null,
       stats,
       mvpPlayerId: pickMvp(stats),
+      turnOrderPreview: this.previewOrder(a),
+      isExtraTurn: a.isExtraTurn,
     };
   }
 
@@ -241,15 +264,17 @@ export class MatchManager {
       const spawn = spawnById.get(p.id);
       if (!spawn) throw new Error(`Spawn não definido para ${p.nickname}.`);
       const slopeAngle = computeTerrainSlopeDeg(mask, spawn.x, spawn.y);
+      const bounds = getAimAngleBounds(spawn.facing, slopeAngle);
       return {
         playerId: p.id,
         nickname: p.nickname,
+        avatarId: p.avatarId,
         team: p.team,
         connected: p.connected,
         x: spawn.x,
         y: spawn.y,
         facing: spawn.facing,
-        aimAngle: clampAimToBounds(DEFAULT_AIM_ANGLE, getAimAngleBounds(spawn.facing, slopeAngle)),
+        aimAngle: clampAimToBounds(DEFAULT_AIM_ANGLE, bounds),
         slopeAngle,
         hp: DEFAULT_MAX_HP,
         maxHp: DEFAULT_MAX_HP,
@@ -260,6 +285,11 @@ export class MatchManager {
         items: createItemCharges(),
         armedItems: [],
         healedThisTurn: false,
+        powerCharges: 0,
+        powerArmed: false,
+        delay: 0,
+        minAimAngle: bounds.min,
+        maxAimAngle: bounds.max,
       };
     });
 
@@ -300,6 +330,10 @@ export class MatchManager {
       resolveTimer: null,
       lastMoveAt: new Map(),
       friendlyFire: room.config.friendlyFire,
+      actionDelay: 0,
+      itemDelay: 0,
+      moveSpent: 0,
+      isExtraTurn: false,
     };
     this.advanceTurn(false);
     return { ok: true };
@@ -441,8 +475,22 @@ export class MatchManager {
 
     const teleport = usedItems.includes("teleport");
     const kind: ProjectileKind = teleport ? "teleport" : usedItems.includes("damage_boost") ? "boosted" : "standard";
-    const multiplier = kind === "boosted" ? DAMAGE_BOOST_MULTIPLIER : 1;
     const count = !teleport && usedItems.includes("double_shot") ? MULTI_SHOT_COUNT : 1;
+
+    // Power: só um tiro que não seja o avião o consome. Ataque normal soma 1 carga.
+    // Os multiplicadores de +50% Dano e de Power se combinam (multiplicação).
+    const isPowerShot = !teleport && shooter.powerArmed;
+    if (isPowerShot) {
+      shooter.powerArmed = false;
+      shooter.powerCharges = 0;
+    } else if (!teleport) {
+      shooter.powerCharges = Math.min(POWER_MAX_CHARGES, shooter.powerCharges + 1);
+    }
+    const multiplier =
+      (kind === "boosted" ? DAMAGE_BOOST_MULTIPLIER : 1) * (isPowerShot ? POWER_DAMAGE_MULTIPLIER : 1);
+    // Delay do turno: o tiro base, o Power (se disparou) e cada modificador usado.
+    a.actionDelay = DELAY_COSTS.baseShot + (isPowerShot ? DELAY_COSTS.powerShot : 0);
+    for (const id of usedItems) a.itemDelay += MODIFIER_DELAY[id] ?? 0;
 
     if (!teleport) stat.shotsFired += 1;
     const projectiles: ResolvedProjectile[] = [];
@@ -454,6 +502,7 @@ export class MatchManager {
         kind,
         power,
         multiplier,
+        isPowerShot,
       });
       projectiles.push(result.projectile);
       hitEnemy ||= result.hitEnemy;
@@ -465,6 +514,7 @@ export class MatchManager {
       type: "shotFired",
       payload: {
         shooterId: shooter.playerId,
+        isPowerShot,
         facing: shooter.facing,
         angle: shooter.aimAngle,
         power,
@@ -492,9 +542,16 @@ export class MatchManager {
   private resolveProjectile(
     a: ActiveMatch,
     shooter: MatchPlayerState,
-    options: { index: number; launchDelayMs: number; kind: ProjectileKind; power: number; multiplier: number },
+    options: {
+      index: number;
+      launchDelayMs: number;
+      kind: ProjectileKind;
+      power: number;
+      multiplier: number;
+      isPowerShot: boolean;
+    },
   ): ProjectileResult {
-    const { index, launchDelayMs, kind, power, multiplier } = options;
+    const { index, launchDelayMs, kind, power, multiplier, isPowerShot } = options;
     const sim = simulateShot({
       mask: a.mask,
       shooter: { playerId: shooter.playerId, x: shooter.x, y: shooter.y, facing: shooter.facing },
@@ -528,7 +585,9 @@ export class MatchManager {
         }
       }
     } else if (sim.impact.type !== "OUT_OF_BOUNDS") {
-      crater = { x: sim.impact.x, y: sim.impact.y, radius: BLAST_RADIUS };
+      const craterRadius = isPowerShot ? BLAST_RADIUS * POWER_CRATER_MULTIPLIER : BLAST_RADIUS;
+      const splashRadius = isPowerShot ? DAMAGE_RADIUS * POWER_SPLASH_MULTIPLIER : DAMAGE_RADIUS;
+      crater = { x: sim.impact.x, y: sim.impact.y, radius: craterRadius };
       carveCrater(a.mask, crater);
       a.craters.push(crater);
 
@@ -538,6 +597,7 @@ export class MatchManager {
         { playerId: shooter.playerId, team: shooter.team },
         a.mode,
         a.friendlyFire,
+        splashRadius,
       );
       for (const hit of hits) {
         const target = this.playerById(hit.playerId);
@@ -615,6 +675,9 @@ export class MatchManager {
     if (itemId === "heal") {
       if (player.healedThisTurn) return fail("Você já usou o Kit Médico neste turno.");
       if (player.hp >= player.maxHp) return fail("Seu HP já está cheio.");
+      if (player.moveEnergy < ITEM_ENERGY_COSTS.heal) return fail("Energia insuficiente para este item.");
+      player.moveEnergy -= ITEM_ENERGY_COSTS.heal;
+      a.itemDelay += DELAY_COSTS.heal;
 
       const before = player.hp;
       player.hp = Math.min(player.maxHp, player.hp + HEAL_AMOUNT);
@@ -636,7 +699,14 @@ export class MatchManager {
 
     // Modificador: armar (ou desarmar, sem gastar carga) respeitando a exclusividade do Avião.
     if (!isModifierItem(itemId)) return fail("Item inválido.");
-    player.armedItems = toggleArmedItem(player.armedItems, itemId);
+    // Armar cobra a energia do item; desarmar devolve. Ao trocar de modificador, vale a diferença.
+    const before = player.armedItems;
+    const after = toggleArmedItem(before, itemId);
+    const cost = (ids: ItemId[]) => ids.reduce((sum, id) => sum + ITEM_ENERGY_COSTS[id], 0);
+    const net = cost(after.filter((id) => !before.includes(id))) - cost(before.filter((id) => !after.includes(id)));
+    if (net > 0 && player.moveEnergy < net) return fail("Energia insuficiente para este item.");
+    player.moveEnergy -= net;
+    player.armedItems = after;
     this.emit({ type: "playerUpdated", player: { ...player } });
     return { ok: true };
   }
@@ -668,20 +738,26 @@ export class MatchManager {
     const now = this.clock.now();
     const last = a.lastMoveAt.get(player.playerId);
     if (last !== undefined && now - last < MOVE_MIN_INTERVAL_MS) return fail("Movimento rápido demais.");
-    if (player.moveEnergy < MOVE_ENERGY_COST) return fail("Sem energia de movimento neste turno.");
+
+    // Virar para o lado oposto é de graça e sempre permitido; só andar exige energia.
+    const facing: Facing = direction;
+    const turning = facing !== player.facing;
+    if (!turning && player.moveEnergy < MOVE_ENERGY_COST) return fail("Sem energia de movimento neste turno.");
     a.lastMoveAt.set(player.playerId, now);
 
-    const facing: Facing = direction;
     player.facing = facing;
-    const step = stepPlayerHorizontal(a.mask, player.x, player.y, facing);
-    if (step.moved) {
-      player.x = step.x;
-      player.y = step.y;
-      player.moveEnergy -= MOVE_ENERGY_COST;
-    }
-    if (step.fellOut) {
-      player.alive = false;
-      player.hp = 0;
+    if (player.moveEnergy >= MOVE_ENERGY_COST) {
+      const step = stepPlayerHorizontal(a.mask, player.x, player.y, facing);
+      if (step.moved) {
+        player.x = step.x;
+        player.y = step.y;
+        player.moveEnergy -= MOVE_ENERGY_COST;
+        a.moveSpent += MOVE_ENERGY_COST;
+      }
+      if (step.fellOut) {
+        player.alive = false;
+        player.hp = 0;
+      }
     }
     if (player.alive) this.refreshTerrain(player, a.mask);
 
@@ -702,10 +778,30 @@ export class MatchManager {
     return { ok: true };
   }
 
+  /**
+   * Arma o Power (POW) do jogador da vez. Exige o medalhão cheio e nenhum Power já armado.
+   * Quem consome de fato é o próximo disparo normal (ver `fire`).
+   */
+  activatePower(playerId: unknown): Outcome {
+    const blocked = this.requireTurn(playerId);
+    if (blocked) return fail(blocked);
+    const a = this.active!;
+
+    const player = this.playerById(a.activePlayerId)!;
+    if (!player.alive) return fail("Seu personagem não está mais na arena.");
+    if (player.powerCharges < POWER_MAX_CHARGES) return fail("O Power ainda não está carregado.");
+    if (player.powerArmed) return fail("O Power já está armado.");
+
+    player.powerArmed = true;
+    this.emit({ type: "playerUpdated", player: { ...player } });
+    return { ok: true };
+  }
+
   /** Passa a vez do jogador atual. */
   passTurn(playerId: unknown): Outcome {
     const blocked = this.requireTurn(playerId);
     if (blocked) return fail(blocked);
+    this.active!.actionDelay = DELAY_COSTS.pass;
     this.advanceTurn(true);
     return { ok: true };
   }
@@ -722,38 +818,81 @@ export class MatchManager {
     const a = this.active;
     if (!a || a.winner) return;
 
-    const n = a.turnOrder.length;
-    let next = -1;
-    for (let step = 1; step <= n; step++) {
-      const index = (a.turnIndex + step + n) % n;
-      if (this.playerById(a.turnOrder[index])?.alive) {
-        next = index;
-        break;
-      }
+    const previous = this.playerById(a.activePlayerId);
+    // Quem acabou de agir paga o delay do turno: ação, itens usados e a parcela de movimento.
+    if (previous && previous.alive) {
+      const moveDelay = Math.min(DELAY_COSTS.moveMax, Math.round(a.moveSpent / 10) * DELAY_COSTS.movePer10Energy);
+      previous.delay += a.actionDelay + a.itemDelay + moveDelay;
     }
+    a.actionDelay = 0;
+    a.itemDelay = 0;
+    a.moveSpent = 0;
+
+    const next = this.pickNextIndex(a, a.turnIndex);
     if (next < 0) {
       this.checkWinner();
       return;
     }
 
-    const previous = this.playerById(a.activePlayerId);
     if (previous) {
       previous.armedItems = [];
       previous.healedThisTurn = false;
+      previous.powerArmed = false;
     }
 
+    a.isExtraTurn = previous !== undefined && previous.alive && a.turnOrder[next] === previous.playerId;
     a.turnIndex = next;
     a.activePlayerId = a.turnOrder[next];
     a.turnNumber += 1;
     a.turnPhase = "AIMING";
     a.turnEndsAt = this.clock.now() + a.turnSeconds * 1000;
-    a.wind = a.windEnabled ? Math.floor(this.random() * (2 * WIND_MAX + 1)) - WIND_MAX : 0;
+    a.wind = this.drawWind(a);
     const current = this.playerById(a.activePlayerId)!;
     current.moveEnergy = MAX_MOVE_ENERGY;
     current.armedItems = [];
     current.healedThisTurn = false;
+    current.powerArmed = false;
     this.scheduleTurnTimer();
     if (publish) this.emit({ type: "turnChanged" });
+  }
+
+  /**
+   * Próximo jogador: menor delay entre os vivos. Empate vai para quem está mais longe de quem acabou de
+   * agir na ordem de slots, então o mesmo jogador só repete se for o único vivo.
+   */
+  private pickNextIndex(a: ActiveMatch, fromIndex: number): number {
+    const n = a.turnOrder.length;
+    let best = -1;
+    let bestKey: [number, number] = [Infinity, Infinity];
+    for (let i = 0; i < n; i++) {
+      const p = this.playerById(a.turnOrder[i]);
+      if (!p || !p.alive) continue;
+      const key: [number, number] = [p.delay, (i - fromIndex - 1 + 2 * n) % n];
+      if (key[0] < bestKey[0] || (key[0] === bestKey[0] && key[1] < bestKey[1])) {
+        best = i;
+        bestKey = key;
+      }
+    }
+    return best;
+  }
+
+  /** Próximos jogadores (até 4) pela mesma ordem de `pickNextIndex`, sem mexer no estado. */
+  private previewOrder(a: ActiveMatch): string[] {
+    const n = a.turnOrder.length;
+    const ranked: { id: string; delay: number; dist: number }[] = [];
+    a.turnOrder.forEach((id, i) => {
+      const p = this.playerById(id);
+      if (p && p.alive) ranked.push({ id, delay: p.delay, dist: (i - a.turnIndex - 1 + 2 * n) % n });
+    });
+    ranked.sort((x, y) => x.delay - y.delay || x.dist - y.dist);
+    return ranked.slice(0, 4).map((r) => r.id);
+  }
+
+  /** Vento deste turno: decimal (1 casa) dentro do limite do mapa. Zero se o vento está desligado. */
+  private drawWind(a: ActiveMatch): number {
+    if (!a.windEnabled) return 0;
+    const limit = MAP_WIND_LIMITS[a.mapId];
+    return Math.round((this.random() * 2 - 1) * limit * 10) / 10 + 0;
   }
 
   /**
@@ -772,6 +911,7 @@ export class MatchManager {
     a.turnTimer = this.clock.setTimeout(() => {
       if (this.active !== a) return;
       a.turnTimer = null;
+      a.actionDelay = DELAY_COSTS.timeout;
       this.advanceTurn(true);
     }, delay);
   }
@@ -875,7 +1015,10 @@ export class MatchManager {
    */
   private refreshTerrain(player: MatchPlayerState, mask: Uint8Array): void {
     player.slopeAngle = computeTerrainSlopeDeg(mask, player.x, player.y);
-    player.aimAngle = clampAimToBounds(player.aimAngle, getAimAngleBounds(player.facing, player.slopeAngle));
+    const bounds = getAimAngleBounds(player.facing, player.slopeAngle);
+    player.minAimAngle = bounds.min;
+    player.maxAimAngle = bounds.max;
+    player.aimAngle = clampAimToBounds(player.aimAngle, bounds);
   }
 
   private playerById(id: string | null): MatchPlayerState | undefined {
