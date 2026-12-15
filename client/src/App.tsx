@@ -4,6 +4,7 @@ import PlazaScreen from "./components/PlazaScreen";
 import LobbyScreen from "./components/LobbyScreen";
 import GameArena from "./components/GameArena";
 import AdminLoginModal from "./components/AdminLoginModal";
+import BackpackModal from "./components/BackpackModal";
 import SoundControl from "./components/SoundControl";
 import { installSoundHooks } from "./lib/soundEngine";
 import { ApiError, authApi } from "./lib/authApi";
@@ -19,6 +20,7 @@ export default function App() {
   const match = useMatchState();
   const { health, error: healthError } = useServerHealth();
   const [adminOpen, setAdminOpen] = useState(false);
+  const [backpackOpen, setBackpackOpen] = useState(false);
 
   // Sons globais: desbloqueio no primeiro gesto, hover e clique em botões, silêncio em aba oculta.
   useEffect(() => installSoundHooks(), []);
@@ -81,6 +83,7 @@ export default function App() {
     return (
       <main className="arena-backdrop fixed inset-0 flex items-center justify-center">
         <GameArena
+          token={account?.token}
           room={state}
           me={me}
           snapshot={match.snapshot}
@@ -105,6 +108,7 @@ export default function App() {
         flash={room.flash}
         onLeave={room.leave}
         onOpenAdmin={() => setAdminOpen(true)}
+        onOpenBackpack={() => setBackpackOpen(true)}
         onToggleReady={() => room.setReady(!me.isReady)}
         onSelectTeam={(team) => room.selectTeam(team)}
         onMovePlayer={(id, team) => room.movePlayerTeam(id, team)}
@@ -176,6 +180,14 @@ export default function App() {
         <AdminLoginModal
           onSubmit={room.adminAuth}
           onClose={() => setAdminOpen(false)}
+        />
+      )}
+
+      {backpackOpen && account && (
+        <BackpackModal
+          account={account}
+          onClose={() => setBackpackOpen(false)}
+          onAvatarChanged={(user) => onAuthenticated({ token: account.token, user })}
         />
       )}
     </main>

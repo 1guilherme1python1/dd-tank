@@ -771,3 +771,57 @@ button.lobby-slot:hover {
   --edge: #b45309;
   --text: #2a1709;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .level-up {
+    animation: level-up 900ms ease-out both;
+  }
+  @keyframes level-up {
+    0% { transform: scale(.7) rotate(-15deg); }
+    42% { transform: scale(1.35) rotate(6deg); filter: drop-shadow(0 0 8px #ffe957); }
+    100% { transform: scale(1); filter: drop-shadow(0 0 3px #ffb52b); }
+  }
+}
+
+.level-gem {
+  position: relative;
+  isolation: isolate;
+}
+.level-gem::before {
+  content: "";
+  position: absolute;
+  inset: -24% -16%;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse, var(--aura) 14%, transparent 70%);
+  opacity: var(--intensity);
+}
+.level-gem .level-shield {
+  overflow: visible;
+  filter: drop-shadow(0 1px 1px #210e09) drop-shadow(0 0 3px var(--aura));
+}
+.level-gold .level-shield {
+  filter: drop-shadow(0 0 2px #fff3af) drop-shadow(0 0 5px #ffa600);
+}
+.level-glint { transform: translateX(-26px); }
+.level-spark {
+  filter: drop-shadow(0 0 2px var(--shine));
+  transform: scale(.68);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .level-gem::before { animation: gem-aura var(--cycle) ease-in-out var(--offset) infinite; }
+  .level-glint { animation: gem-glint var(--cycle) ease-in-out var(--offset) infinite; }
+  .level-spark { animation: gem-spark var(--cycle) ease-in-out infinite; }
+  @keyframes gem-aura {
+    0%, 100% { transform: scale(.82); opacity: calc(.55 * var(--intensity)); }
+    50% { transform: scale(1.07); opacity: var(--intensity); }
+  }
+  @keyframes gem-glint {
+    0%, 28% { transform: translateX(-26px); }
+    55%, 100% { transform: translateX(80px); }
+  }
+  @keyframes gem-spark {
+    0%, 12%, 65%, 100% { opacity: .25; transform: scale(.28) rotate(-12deg); }
+    39% { opacity: 1; transform: scale(1.15) rotate(12deg); }
+  }
+}

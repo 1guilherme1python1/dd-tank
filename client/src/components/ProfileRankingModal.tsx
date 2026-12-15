@@ -1,6 +1,8 @@
+import { ExperienceBar, LevelBadge, LevelGuide } from "./Level";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   AVAILABLE_MAPS,
+  levelProgress,
   type AuthUser,
   type AvatarId,
   type MatchHistoryEntry,
@@ -152,7 +154,9 @@ function ProfileTab({
           <p className="text-lg font-black">
             {data.user.displayName} <span className="text-sm font-semibold text-[#8a5a2b]">@{data.user.username}</span>
           </p>
-          <p className="font-label text-[13px] text-[#8a5a2b]">Trocar personagem:</p>
+          <ExperienceBar xp={s.experience} />
+          <LevelGuide />
+          <p className="font-label text-[13px] text-[#8a5a2b]">Aparência</p>
           <div className="max-w-[260px]">
             <AvatarPicker value={avatarId} onChange={changeAvatar} disabled={saving} />
           </div>
@@ -207,7 +211,7 @@ function RankingTab({ selfId }: { selfId: string }) {
             >
               <td className="py-2">{i < 3 ? medal[i] : i + 1}</td>
               <td>
-                {p.displayName} <span className="text-xs text-[#8a5a2b]">@{p.username}</span>
+                <LevelBadge level={levelProgress(p.experience).level} /> {p.displayName} <span className="text-xs text-[#8a5a2b]">@{p.username}</span>
               </td>
               <td className="text-right">{p.wins}</td>
               <td className="text-right">{p.totalKills}</td>

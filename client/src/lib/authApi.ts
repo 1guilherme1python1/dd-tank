@@ -1,6 +1,8 @@
 import type {
   ApiErrorResponse,
   AuthSessionResponse,
+  BackpackResponse,
+  ChestResponse,
   LeaderboardResponse,
   LoginRequest,
   MatchHistoryResponse,
@@ -8,6 +10,7 @@ import type {
   RegisterRequest,
   UpdateAvatarRequest,
   UpdateAvatarResponse,
+  UpdateEquipmentRequest,
 } from "@ddtank/shared";
 
 /** Erro de uma chamada à API, com o status HTTP (401 = sessão inválida). */
@@ -57,6 +60,22 @@ export const authApi = {
   logout: (token: string) => call<void>("/auth/logout", { method: "POST", headers: bearer(token) }),
 
   me: (token: string) => call<MeResponse>("/auth/me", { headers: bearer(token) }),
+
+  backpack: (token: string) => call<BackpackResponse>("/backpack", { headers: bearer(token) }),
+
+  openChest: (token: string, matchId: string) =>
+    call<ChestResponse>("/backpack/chests/open", {
+      method: "POST",
+      headers: bearer(token),
+      body: JSON.stringify({ matchId }),
+    }),
+
+  equipItem: (token: string, body: UpdateEquipmentRequest) =>
+    call<BackpackResponse>("/backpack/equip", {
+      method: "PATCH",
+      headers: bearer(token),
+      body: JSON.stringify(body),
+    }),
 
   leaderboard: () => call<LeaderboardResponse>("/leaderboard"),
 

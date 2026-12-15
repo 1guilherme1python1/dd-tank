@@ -1,4 +1,5 @@
 import type { AvatarId } from "./avatars.js";
+import type { EquippedLoadout } from "./backpack.js";
 import type { CombatItemId, ItemId, ModifierItemId, TacticalItemId } from "./items.js";
 import type { MapId, TeamColor } from "./room.js";
 import type { Crater } from "./terrain.js";
@@ -132,10 +133,13 @@ export type MatchWinner =
 
 /** Estado público de um personagem na partida. */
 export interface MatchPlayerState {
+  level?: number;
   playerId: string;
   nickname: string;
   /** Sprite do personagem na arena. */
   avatarId: AvatarId;
+  /** Equipamentos vestidos na mochila (vazio = personagem só de cueca). */
+  equipped?: EquippedLoadout;
   team: TeamColor | null;
   connected: boolean;
   /** Centro do personagem, em pixels do mundo. */
@@ -143,6 +147,8 @@ export interface MatchPlayerState {
   y: number;
   facing: Facing;
   aimAngle: number;
+  /** Pose de preparação vista pelos demais jogadores, sem informar a força. */
+  charging?: boolean;
   /** Inclinação do terreno sob o personagem, em graus (positivo = o chão desce para a direita). */
   slopeAngle: number;
   hp: number;
@@ -213,6 +219,7 @@ export interface MatchState {
   stats: MatchPlayerStats[];
   /** Melhor jogador: maior dano, depois mais abates, depois quem sobreviveu. null sem jogadores. */
   mvpPlayerId: string | null;
+  chestId?: string;
   /** Próximos jogadores pela ordem de menor delay (até 4). */
   turnOrderPreview: string[];
   /** Verdadeiro se o jogador da vez também jogou no turno anterior. */
@@ -270,6 +277,7 @@ export interface MatchEndedPayload {
   players: MatchPlayerState[];
   stats: MatchPlayerStats[];
   mvpPlayerId: string | null;
+  chestId?: string;
 }
 
 /** Ponto da trajetória do projétil. t em segundos desde o disparo. */

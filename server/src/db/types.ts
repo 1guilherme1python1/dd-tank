@@ -1,11 +1,14 @@
 import type {
   AuthUser,
+  AvatarId,
+  EquippedLoadout,
+  EquipmentId,
+  LootState,
   GameMode,
   MapId,
   MatchHistoryEntry,
   MatchOutcome,
   MatchWinnerType,
-  AvatarId,
   PlayerProfileStats,
   TeamColor,
 } from "@ddtank/shared";
@@ -89,6 +92,12 @@ export interface AppRepository {
   findUserById(id: string): Promise<AuthUser | null>;
   /** Troca o avatar da conta. Lança se o usuário não existir. */
   updateUserAvatar(userId: string, avatarId: AvatarId): Promise<void>;
+  /** Carrega os equipamentos vestidos pela conta (ou o loadout padrão inicial). */
+  getUserEquipment(userId: string): Promise<EquippedLoadout>;
+  /** Salva os equipamentos vestidos pela conta. Lança se o usuário não existir. */
+  updateUserEquipment(userId: string, equipped: EquippedLoadout): Promise<void>;
+  getLoot(userId: string): Promise<LootState>;
+  openChest(userId: string, matchId: string): Promise<EquipmentId | null>;
   createSession(session: SessionRecord): Promise<void>;
   /** Usuário da sessão, só se a sessão existir e não tiver expirado em `now`. */
   findSessionUser(tokenHash: string, now: Date): Promise<AuthUser | null>;

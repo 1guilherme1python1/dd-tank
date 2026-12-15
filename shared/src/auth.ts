@@ -37,6 +37,7 @@ export interface AuthUser {
 }
 
 export interface PlayerProfileStats {
+  experience: number;
   userId: string;
   username: string;
   displayName: string;

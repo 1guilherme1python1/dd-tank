@@ -1,9 +1,17 @@
 import express, { Router, type NextFunction, type Request, type Response } from "express";
 import {
+  EQUIPMENT_CATALOG,
   HISTORY_PAGE_SIZE,
   LEADERBOARD_SIZE,
+  EQUIPMENT_IDS,
+  type ChestResponse,
+  computeCharacterStats,
+  isEquipmentId,
+  isEquipmentSlot,
   type ApiErrorResponse,
   type AuthUser,
+  type BackpackResponse,
+  type EquippedLoadout,
   type LeaderboardResponse,
   type MatchHistoryResponse,
   type MeResponse,
@@ -15,6 +23,8 @@ import type { AppRepository } from "../db/types.js";
 export interface ApiDeps {
   accounts: AccountService;
   repo: AppRepository;
+  /** Chamado quando um jogador troca equipamentos na mochila (para refletir ao vivo no Lobby). */
+  onEquipmentChanged?: (userId: string, equipped: EquippedLoadout) => void;
 }
 
 const BEARER = /^Bearer\s+(\S+)$/i;
@@ -101,6 +111,76 @@ export function createApiRouter(deps: ApiDeps): Router {
       if (!stats) return sendError(res, 401, "Sessão inválida ou expirada. Entre novamente.");
       const body: MeResponse = { user, stats };
       res.json(body);
+    }),
+  );
+
+  async function backpack(userId: string): Promise<BackpackResponse> {
+    const [equipped, loot, profile] = await Promise.all([
+      deps.repo.getUserEquipment(userId),
+      deps.repo.getLoot(userId),
+      deps.repo.profileStats(userId),
+    ]);
+    return {
+      ...loot,
+      experience: profile?.experience ?? 0,
+      equipped,
+      inventory: EQUIPMENT_IDS.filter((id) => loot.quantities[id]),
+      stats: computeCharacterStats(equipped),
+    };
+  }
+
+  router.post(
+    "/backpack/chests/open",
+    route(async (req, res) => {
+      const user = await requireUser(req, res, deps);
+      if (!user) return;
+      const { matchId } = bodyOf(req);
+      if (typeof matchId !== "string" || !matchId || matchId.length > 128) return sendError(res, 400, "Baú inválido.");
+      const itemId = await deps.repo.openChest(user.id, matchId);
+      if (!itemId) return sendError(res, 404, "Baú não encontrado.");
+      const body: ChestResponse = { itemId, backpack: await backpack(user.id) };
+      res.json(body);
+    }),
+  );
+
+  router.get(
+    "/backpack",
+    route(async (req, res) => {
+      const user = await requireUser(req, res, deps);
+      if (!user) return;
+      res.json(await backpack(user.id));
+    }),
+  );
+
+  router.patch(
+    "/backpack/equip",
+    route(async (req, res) => {
+      const user = await requireUser(req, res, deps);
+      if (!user) return;
+      const input = bodyOf(req);
+      if (!isEquipmentSlot(input.slot)) {
+        return sendError(res, 400, "Slot de equipamento inválido.");
+      }
+      const rawItemId = input.itemId;
+      if (rawItemId !== null && rawItemId !== undefined) {
+        if (!isEquipmentId(rawItemId)) {
+          return sendError(res, 400, "Item de equipamento inválido.");
+        }
+        if (EQUIPMENT_CATALOG[rawItemId].slot !== input.slot) {
+          return sendError(res, 400, "Este item não pertence a este slot.");
+        }
+      }
+      const equipped = await deps.repo.getUserEquipment(user.id);
+      if (rawItemId === null || rawItemId === undefined) {
+        delete equipped[input.slot];
+      } else {
+        const { quantities } = await deps.repo.getLoot(user.id);
+        if (!quantities[rawItemId]) return sendError(res, 403, "Este item ainda não está na sua mochila.");
+        equipped[input.slot] = rawItemId;
+      }
+      await deps.repo.updateUserEquipment(user.id, equipped);
+      deps.onEquipmentChanged?.(user.id, equipped);
+      res.json(await backpack(user.id));
     }),
   );
 

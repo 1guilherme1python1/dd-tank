@@ -1,14 +1,16 @@
+import { LevelBadge } from "./Level";
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { playReadyStamp } from "../lib/soundEngine";
 import {
   AVAILABLE_MAPS,
+  levelProgress,
   type MatchConfig,
   type Player,
   type RoomState,
   type TeamColor,
 } from "@ddtank/shared";
 import ConfigPanel from "./ConfigPanel";
-import LobbyFigure from "./LobbyFigure";
+import PirateFigure from "./PirateFigure";
 import MapPreview from "./MapPreview";
 import { PixelButton, Plaque } from "./gameTheme";
 import { startBlockReason } from "../lib/roomRules";
@@ -63,6 +65,7 @@ interface Props {
   flash: string | null;
   onLeave(): void;
   onOpenAdmin(): void;
+  onOpenBackpack(): void;
   onToggleReady(): void;
   onSelectTeam(team: TeamColor): void;
   onMovePlayer(playerId: string, team: TeamColor): void;
@@ -97,7 +100,8 @@ function PlayerCard({
   return (
     <div className="lobby-card flex min-h-[170px] flex-col" style={{ "--team": color } as CSSProperties}>
       <div className="lobby-card-bar flex items-center justify-between gap-2 px-2 py-1.5">
-        <span className="pixel-font truncate text-[9px] text-amber-50" title={player.nickname}>
+        <LevelBadge size={28} level={levelProgress(player.experience).level} />
+        <span className="pixel-font flex-1 truncate text-[9px] text-amber-50" title={player.nickname}>
           {player.nickname}
         </span>
         {isMe && <span className="font-label shrink-0 text-[13px] text-amber-300">(VOCÊ)</span>}
@@ -114,7 +118,7 @@ function PlayerCard({
             className="lobby-crown"
           />
         )}
-        <LobbyFigure avatarId={player.avatarId} color={color} height={96} />
+        <PirateFigure id={player.avatarId} equipped={player.equipped} height={116} />
       </div>
 
       <div className="flex justify-center pb-2">
@@ -181,6 +185,9 @@ export default function LobbyScreen(props: Props) {
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <PixelButton tone="gold" small onClick={props.onOpenBackpack}>
+            🎒 Mochila
+          </PixelButton>
           {me.isAdmin ? (
             <span className="pixel-tag inline-flex items-center gap-2">
               <img

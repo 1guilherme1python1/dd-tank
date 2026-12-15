@@ -1,4 +1,7 @@
+import { CharacterMotion } from "./characterMotion";
+import { levelColor } from "./levelColors";
 import {
+  MAX_LEVEL,
   PLAYER_RADIUS,
   PROJECTILE_RADIUS,
   POWER_PROJECTILE_SCALE,
@@ -24,9 +27,11 @@ import {
   SMOKE_MS,
   SPARK_MS,
 } from "./shotDirector";
-import { PIXEL, avatarSprite, type PixelAssets, type PixelSprite } from "./pixelAssets";
+import { pirateRenderer } from "./pirate";
+import { CHARACTER_HEIGHT, PIXEL, type PixelAssets } from "./pixelAssets";
 import { syncTerrainLayer, type TerrainLayer } from "./terrainLayer";
 
+const reducedMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)");
 const R = PLAYER_RADIUS;
 const TAU = Math.PI * 2;
 /** Segundos de rastro atrás do projétil. */
@@ -36,10 +41,6 @@ const TRAIL_SECONDS = 0.4;
  * (shared/src/physics.ts), que é de onde sai o projétil. Desenhar a boca aqui alinha tudo.
  */
 const MUZZLE_OFFSET = R + 4;
-/** Recuo do canhão no disparo (px) e duração do retorno (ms). */
-const RECOIL_PX = 7;
-/** Quanto o canhão desce na tela (px) para ficar na altura das mãos dos avatares chibi. */
-const CANNON_DROP_PX = 6;
 /** Comprimento da linha de mira, a partir da boca do canhão. */
 const AIM_LENGTH_PX = 165;
 /** Raio do arco que mostra o intervalo de mira permitido no terreno atual. */
@@ -143,16 +144,8 @@ function drawAimGuide(ctx: CanvasRenderingContext2D, p: MatchPlayerState, dir: n
 const RECOIL_MS = 180;
 /** Fração do caminho até a inclinação-alvo percorrida a cada quadro. */
 const TILT_EASE = 0.2;
-/** Tempo que o personagem continua "andando" depois de mudar de posição. */
-const WALK_HOLD_MS = 160;
-
 /** Inclinação visual de cada personagem (radianos), suavizada quadro a quadro. */
 const visualTilt = new Map<string, number>();
-/** Última posição X vista de cada personagem, para detectar movimento. */
-const lastX = new Map<string, number>();
-/** Até quando o personagem é considerado andando (relógio de Date.now + offset). */
-const walkUntil = new Map<string, number>();
-
 /** Aproxima a inclinação visual do alvo (graus do servidor) e devolve o valor em radianos. */
 function smoothTilt(playerId: string, targetDeg: number): number {
   const target = (targetDeg * Math.PI) / 180;
@@ -298,17 +291,13 @@ function muzzlePoint(p: MatchPlayerState): { x: number; y: number } {
   return { x: p.x + dir * Math.cos(a) * MUZZLE_OFFSET, y: p.y - Math.sin(a) * MUZZLE_OFFSET };
 }
 
-/** Como desenhar um personagem neste quadro: sprites ou procedural, pose e recuo. */
 interface PlayerDraw {
-  sprite: PixelSprite | null;
-  cannon: PixelSprite | null;
   /** Inclinação da rampa (radianos), com balanço de caminhada. */
   tilt: number;
-  /** Escala vertical do boneco (respiração parada). */
-  squash: number;
-  /** Deslocamento vertical do pulinho ao andar (px, negativo = para cima). */
-  bob: number;
-  /** Recuo do canhão no disparo (px). */
+  step: number;
+  walk: number;
+  brace: number;
+  /** Intensidade do recuo (0 a 1). */
   recoil: number;
 }
 
@@ -393,7 +382,7 @@ function drawPlayer(
   const dir = p.facing === "right" ? 1 : -1;
   const feetY = y + R;
   // Topo do boneco: usado para posicionar nome, HP e a seta acima da cabeça.
-  const topY = d.sprite ? feetY - d.sprite.height : y - R;
+  const topY = feetY - CHARACTER_HEIGHT;
 
   ctx.save();
   ctx.globalAlpha = (p.connected ? 1 : 0.45) * (ghost ? GHOST_ALPHA : 1);
@@ -442,12 +431,23 @@ function drawPlayer(
     ctx.stroke();
   }
 
-  if (d.sprite) {
-    drawSpriteBody(ctx, x, feetY, dir, d);
-  } else {
-    drawProceduralBody(ctx, p, dir, d.tilt);
-  }
-  drawCannon(ctx, p, dir, d);
+  ctx.save();
+  rotateAroundFeet(ctx, x, y, d.tilt);
+  ctx.translate(x, feetY);
+  const scale = CHARACTER_HEIGHT / 180;
+  ctx.scale(dir * scale, scale);
+  ctx.translate(-184, -304);
+  const resting = !p.equipped?.weapon && !isActive && !d.recoil;
+  pirateRenderer(ctx, p.avatarId, p.equipped).draw(nowMs, {
+    battle: true,
+    empty: resting,
+    step: d.step,
+    walk: d.walk,
+    brace: d.brace,
+    kick: d.recoil,
+    aim: (p.aimAngle * Math.PI) / 180 + dir * d.tilt,
+  });
+  ctx.restore();
   if (ghost) drawGhostRing(ctx, x, y);
   if (p.frozenTurns > 0) drawIceBlock(ctx, x, topY, feetY);
 
@@ -459,8 +459,21 @@ function drawPlayer(
   ctx.lineWidth = 3;
   ctx.strokeStyle = "rgba(15,23,42,0.9)";
   ctx.fillStyle = isLocal ? "#fde047" : "#f8fafc";
-  ctx.strokeText(p.nickname, x, nameY);
-  ctx.fillText(p.nickname, x, nameY);
+  const level = p.level ?? 1;
+  const label = "Nv." + level + " ";
+  const prefixWidth = ctx.measureText(label).width;
+  const nickWidth = ctx.measureText(p.nickname).width;
+  ctx.strokeText(p.nickname, x + prefixWidth/2, nameY);
+  ctx.fillText(p.nickname, x + prefixWidth/2, nameY);
+  const tint = levelColor(level);
+  const pulse = reducedMotion && reducedMotion.matches ? 0.5 : (1 + Math.sin(nowMs * 0.003 + level)) / 2;
+  ctx.save();
+  ctx.shadowColor = tint.mid;
+  ctx.shadowBlur = (3 + 5 * pulse) * (level === MAX_LEVEL ? 1.5 : 1);
+  ctx.strokeText(label, x - nickWidth / 2, nameY);
+  ctx.fillStyle = tint.light;
+  ctx.fillText(label, x - nickWidth / 2, nameY);
+  ctx.restore();
 
   // Barra de HP.
   const barWidth = 44;
@@ -484,112 +497,6 @@ function drawPlayer(
     ctx.textBaseline = "top";
     ctx.fillStyle = "#fca5a5";
     ctx.fillText("desconectado", x, feetY + 6);
-  }
-  ctx.restore();
-}
-
-/** Boneco em sprite, com pés no chão, respiração parada, pulinho ao andar e espelho para a esquerda. */
-function drawSpriteBody(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  feetY: number,
-  dir: number,
-  d: PlayerDraw,
-): void {
-  const sprite = d.sprite;
-  if (!sprite) return;
-  ctx.save();
-  rotateAroundFeet(ctx, x, feetY - R, d.tilt);
-  // Origem no meio dos pés: o escalonamento vertical cresce a partir do chão.
-  ctx.translate(x, feetY + d.bob);
-  ctx.scale(dir, d.squash);
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(sprite.canvas, -sprite.width / 2, -sprite.height);
-  ctx.restore();
-}
-
-/** Boneco procedural (fallback quando o sprite não carrega): corpo, capacete e olhos. */
-function drawProceduralBody(ctx: CanvasRenderingContext2D, p: MatchPlayerState, dir: number, tilt: number): void {
-  const { x, y } = p;
-  ctx.save();
-  rotateAroundFeet(ctx, x, y, tilt);
-  const shine = ctx.createRadialGradient(x - 5, y - 8, 2, x, y, R);
-  shine.addColorStop(0, "rgba(255,255,255,0.55)");
-  shine.addColorStop(0.45, p.color);
-  shine.addColorStop(1, "rgba(15,23,42,0.45)");
-  ctx.beginPath();
-  ctx.arc(x, y, R, 0, TAU);
-  ctx.fillStyle = shine;
-  ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = "#0f172a";
-  ctx.stroke();
-
-  // Faixa de batalha dourada no capacete.
-  ctx.beginPath();
-  ctx.arc(x, y, R - 3, Math.PI * 1.12, Math.PI * 1.88);
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = "#fbbf24";
-  ctx.stroke();
-
-  // Bochechas rosadas.
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    ctx.ellipse(x + side * 9, y + 4, 3, 2, 0, 0, TAU);
-    ctx.fillStyle = "rgba(251,113,133,0.55)";
-    ctx.fill();
-  }
-
-  // Olhos olhando para a direção do personagem.
-  for (const offset of [-5, 5]) {
-    const ex = x + dir * 3 + offset;
-    ctx.beginPath();
-    ctx.arc(ex, y - 4, 5, 0, TAU);
-    ctx.fillStyle = "#ffffff";
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(ex + dir * 1.5, y - 4, 2.4, 0, TAU);
-    ctx.fillStyle = "#0f172a";
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-/**
- * Canhão articulado. O pivô fica no centro do personagem e o canhão gira com aimAngle.
- * O espelho horizontal (scale(dir, 1)) mantém a imagem na vertical; não há inversão vertical.
- * A boca cai exatamente em MUZZLE_OFFSET, onde o servidor cria o projétil.
- */
-function drawCannon(ctx: CanvasRenderingContext2D, p: MatchPlayerState, dir: number, d: PlayerDraw): void {
-  const a = (p.aimAngle * Math.PI) / 180;
-  ctx.save();
-  // Desce o canhão para a altura das mãos dos chibis: o cano não cobre o rosto.
-  ctx.translate(p.x, p.y + CANNON_DROP_PX);
-  ctx.scale(dir, 1);
-  ctx.rotate(-a);
-  ctx.translate(-d.recoil, 0);
-  if (d.cannon) {
-    // A âncora é o punho (20% da largura, meio da altura): a boca fica em 0.8 × largura à frente.
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(d.cannon.canvas, -0.2 * d.cannon.width, -0.5 * d.cannon.height);
-  } else {
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(MUZZLE_OFFSET, 0);
-    ctx.lineCap = "round";
-    ctx.lineWidth = 8;
-    ctx.strokeStyle = "#1e293b";
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(MUZZLE_OFFSET, 0);
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = "#94a3b8";
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(MUZZLE_OFFSET, 0, 4, 0, TAU);
-    ctx.fillStyle = "#0f172a";
-    ctx.fill();
   }
   ctx.restore();
 }
@@ -980,44 +887,11 @@ function recoilFor(p: MatchPlayerState, effects: EffectsFrame): number {
     const age = effects.now - fx.at;
     if (age < 0 || age >= RECOIL_MS) continue;
     if (Math.hypot(fx.x - m.x, fx.y - m.y) > 6) continue;
-    return RECOIL_PX * (1 - easeOut(age / RECOIL_MS));
+    return 1 - easeOut(age / RECOIL_MS);
   }
   return 0;
 }
 
-/** Pose do personagem neste quadro: respiração, pulinho ao andar e recuo do disparo. */
-function poseFor(
-  p: MatchPlayerState,
-  nowMs: number,
-  effects: EffectsFrame,
-  assets: PixelAssets,
-): PlayerDraw {
-  // Fase própria de cada jogador, para que não respirem todos juntos.
-  let h = 0;
-  for (const ch of p.playerId) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
-  const phase = ((h >>> 0) % 1000) / 1000 * TAU;
-
-  // Movimento: se x mudou desde o último quadro, fica "andando" por WALK_HOLD_MS.
-  const prev = lastX.get(p.playerId);
-  if (prev !== undefined && Math.abs(p.x - prev) > 0.05) walkUntil.set(p.playerId, nowMs + WALK_HOLD_MS);
-  lastX.set(p.playerId, p.x);
-  const walking = nowMs < (walkUntil.get(p.playerId) ?? 0);
-
-  // Sprite do avatar escolhido. O time aparece em anel e barra (cor do time), não no sprite.
-  const sprite = avatarSprite(assets, p.avatarId);
-
-  const wobble = walking ? 3 * (Math.PI / 180) * Math.sin(nowMs / 110 + phase) : 0;
-  return {
-    sprite,
-    cannon: assets.cannon,
-    tilt: smoothTilt(p.playerId, p.slopeAngle) + wobble,
-    squash: walking ? 1 : 1.015 + 0.015 * Math.sin((nowMs / 1800) * TAU + phase),
-    bob: walking ? -3 * Math.abs(Math.sin(nowMs / 110 + phase)) : 0,
-    recoil: recoilFor(p, effects),
-  };
-}
-
-/** Desenha a arena inteira no mundo 1600x900 (o canvas é escalado pelo CSS). */
 export function renderArena(
   ctx: CanvasRenderingContext2D,
   state: MatchState,
@@ -1026,6 +900,8 @@ export function renderArena(
   nowMs: number,
   effects: EffectsFrame,
   assets: PixelAssets,
+  motions: Map<string, CharacterMotion>,
+  charging: boolean,
 ): void {
   // Refaz o terreno se os assets pixel carregaram depois da partida começar.
   syncTerrainLayer(layer, assets);
@@ -1051,16 +927,25 @@ export function renderArena(
     if (!player.alive && player.y <= WORLD_HEIGHT) drawDeadMarker(ctx, player);
   }
   const viewer = state.players.find((p) => p.playerId === localPlayerId) ?? null;
-  for (const player of state.players) {
-    if (!player.alive) continue;
+  for (const confirmed of state.players) {
+    if (!confirmed.alive) continue;
+    const isLocal = confirmed.playerId === localPlayerId;
+    const isActive = confirmed.playerId === state.activePlayerId && state.turnPhase === "AIMING";
+    const motion = motions.get(confirmed.playerId) ?? new CharacterMotion();
+    motions.set(confirmed.playerId, motion);
+    const preparing = isLocal ? charging : confirmed.charging === true;
+    const pose = motion.sample(confirmed, effects.now, isActive, isActive && preparing);
+    const player = { ...confirmed, x: pose.x, y: pose.y };
     // Invisível: inimigo não aparece nada (nem aura, nem nome). Aliado e o próprio jogador veem translúcido.
     const ghost = player.invisibleTurns > 0;
     const friendly =
       viewer !== null && (player.playerId === viewer.playerId || (viewer.team !== null && player.team === viewer.team));
     if (ghost && !friendly) continue;
-    const draw = poseFor(player, nowMs, effects, assets);
-    const isLocal = player.playerId === localPlayerId;
-    const isActive = player.playerId === state.activePlayerId && state.turnPhase === "AIMING";
+    const draw = {
+      ...pose,
+      tilt: smoothTilt(player.playerId, player.slopeAngle),
+      recoil: recoilFor(confirmed, effects),
+    };
     if (player.powerArmed) drawPowerAura(ctx, player, nowMs);
     drawPlayer(ctx, player, isLocal, isActive, nowMs, draw, ghost);
     drawHitFlash(ctx, player, effects);

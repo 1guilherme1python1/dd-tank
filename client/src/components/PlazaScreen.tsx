@@ -1,12 +1,18 @@
-import { useEffect, useState } from "react";
-import type { HealthResponse } from "@ddtank/shared";
+import ShopModal from "./ShopModal";
+import TrainingArena from "./TrainingArena";
+import { ExperienceBar } from "./Level";
+import { lazy, Suspense, useEffect, useState } from "react";
+import type { EquippedLoadout, HealthResponse } from "@ddtank/shared";
 import { ApiError, authApi } from "../lib/authApi";
 import type { StoredAccount } from "../lib/session";
 import AuthModal from "./AuthModal";
+import BackpackModal from "./BackpackModal";
 import { GameButton, Plaque } from "./gameTheme";
 import PixelPortrait from "./PixelPortrait";
 import ProfileRankingModal from "./ProfileRankingModal";
 import SoundControl from "./SoundControl";
+
+const Spa = lazy(() => import("./Spa"));
 
 interface Props {
   connected: boolean;
@@ -25,11 +31,11 @@ interface Props {
 const DECOR = [
   { name: "Capela", left: 15, top: 40 },
   { name: "Ferreiro", left: 33, top: 17 },
-  { name: "Loja", left: 46, top: 82 },
   { name: "Escola", left: 82, top: 50 },
 ];
 
 interface Scoreline {
+  experience: number;
   wins: number;
   losses: number;
 }
@@ -48,7 +54,12 @@ export default function PlazaScreen({
 }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [spa, setSpa] = useState(false);
+  const [training, setTraining] = useState(false);
+  const [shopOpen, setShopOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [backpackOpen, setBackpackOpen] = useState(false);
+  const [gear,setGear] = useState<EquippedLoadout>();
   const [record, setRecord] = useState<Scoreline | null>(null);
   // Muda ao fechar o modal de perfil: recarrega o placar da barra superior.
   const [refreshKey, setRefreshKey] = useState(0);
@@ -59,10 +70,11 @@ export default function PlazaScreen({
   useEffect(() => {
     if (!token) return;
     let alive = true;
+    authApi.backpack(token).then(data=>{if(alive)setGear(data.equipped)}).catch(()=>{if(alive)setGear(undefined)});
     authApi
       .me(token)
       .then((me) => {
-        if (alive) setRecord({ wins: me.stats.wins, losses: me.stats.losses });
+        if (alive) setRecord(me.stats);
       })
       .catch((err: unknown) => {
         // Sessão expirada no meio do caminho: volta para o login.
@@ -88,6 +100,16 @@ export default function PlazaScreen({
   async function logout() {
     if (token) await authApi.logout(token).catch(() => undefined);
     onLogout();
+  }
+
+  if (spa && account) {
+    return <Suspense fallback={<div className="plaza-stage grid place-items-center text-amber-100">Preparando as águas termais…</div>}>
+      <Spa avatarId={account.user.avatarId} equipped={gear} onExit={() => setSpa(false)} />
+    </Suspense>;
+  }
+
+  if (training && account) {
+    return <TrainingArena user={account.user} equipped={gear ?? {}} xp={record?.experience ?? 0} onExit={()=>setTraining(false)} />;
   }
 
   const banner = error ?? (notice && !restoring ? notice : null);
@@ -134,14 +156,52 @@ export default function PlazaScreen({
         )}
       </div>
 
+      {account && (
+        <div className="absolute left-1/2 top-[61%] flex -translate-x-1/2 flex-col items-center gap-1">
+          <GameButton disabled={busy || restoring} onClick={() => setTraining(true)} tone="green" className="text-xl">
+            <span aria-hidden="true" className="mr-2 inline-block h-5 w-5 rounded-full border-2 border-white align-middle bg-[radial-gradient(circle,#facc15_20%,#dc2626_22%_43%,white_45%_63%,#dc2626_65%)]" />
+            Treinamento
+          </GameButton>
+          <span className="whitespace-nowrap rounded-full bg-[#24140b]/90 px-3 py-1 text-xs font-bold text-amber-100">Solo · Sem XP ou baús</span>
+        </div>
+      )}
+
+      {account && (
+        <div className="absolute left-[calc(50%-max(4vw,7.11vh))] top-[min(91%,calc(50%+max(32vh,18vw)))] -translate-x-1/2 -translate-y-1/2">
+          <GameButton onClick={() => setShopOpen(true)} className="flex items-center gap-2">
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="#602e0a" strokeWidth="1.5" strokeLinejoin="round">
+              <path fill="#fff1bc" d="M3 9h18v12H3z" />
+              <path fill="#974417" d="M9 21v-7h6v7" />
+              <path fill="#ed5d2d" d="M4 3h16l3 6q-2 5-6 1-2 4-5 0-3 4-5 0-4 4-6-1z" />
+              <path fill="#fff1bc" d="M9 3h6l2 7q-2 4-5 0-3 4-5 0z" />
+            </svg>
+            Loja
+          </GameButton>
+        </div>
+      )}
+
+      {account && (
+        <GameButton tone="royal" className="absolute left-[max(16%,calc(50%-max(30vw,53.33vh)))] top-[71%] -translate-x-1/2" onClick={() => setSpa(true)}>
+          <span aria-hidden="true" className="mr-1">♨</span> Spa
+        </GameButton>
+      )}
+
       {/* Barra superior (fixa na janela): identidade, placar e ações da conta */}
       {account && (
         <div className="absolute left-4 top-4 flex flex-wrap items-center gap-2">
-          <PixelPortrait avatarId={account.user.avatarId} color="#fbbf24" size={52} />
+          <PixelPortrait avatarId={account.user.avatarId} equipped={gear} color="#fbbf24" size={52} />
           <Plaque className="text-base">{account.user.displayName}</Plaque>
+          {record && <ExperienceBar xp={record.experience} />}
           <span className="rounded-full bg-[#24140b]/85 px-3 py-1 text-sm font-bold text-amber-200 ring-1 ring-[#c8963e]">
             {record ? `${record.wins} V / ${record.losses} D` : "— V / — D"}
           </span>
+          <GameButton
+            tone="gold"
+            small
+            onClick={() => setBackpackOpen(true)}
+          >
+            🎒 Mochila
+          </GameButton>
           <GameButton
             tone="royal"
             small
@@ -174,6 +234,10 @@ export default function PlazaScreen({
         />
       )}
 
+      {shopOpen && account && (
+        <ShopModal avatarId={account.user.avatarId} equipped={gear} onClose={() => setShopOpen(false)} />
+      )}
+
       {profileOpen && account && (
         <ProfileRankingModal
           account={account}
@@ -181,6 +245,15 @@ export default function PlazaScreen({
             setProfileOpen(false);
             setRefreshKey((k) => k + 1);
           }}
+          onAvatarChanged={(user) => onAuthenticated({ token: account.token, user })}
+        />
+      )}
+
+      {backpackOpen && account && (
+        <BackpackModal
+          account={account}
+          onClose={() => setBackpackOpen(false)}
+          onEquippedChanged={setGear}
           onAvatarChanged={(user) => onAuthenticated({ token: account.token, user })}
         />
       )}

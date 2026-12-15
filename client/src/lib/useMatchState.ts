@@ -42,6 +42,7 @@ export interface MatchActions {
   activatePower(): Promise<string | null>;
   /** Verdadeiro enquanto W/S estão pressionados: impede a mira de ser sobrescrita pelo servidor. */
   setAimHold(held: boolean): void;
+  setCharging(charging: boolean): void;
   /** Mostra já na tela a mira do jogador da vez (otimista; o servidor confirma depois). */
   setLocalAim(angle: number): void;
 }
@@ -178,11 +179,11 @@ export function useMatchState() {
       );
     };
 
-    const onEnded = ({ winner, players, stats, mvpPlayerId }: MatchEndedPayload) => {
+    const onEnded = ({ winner, players, stats, mvpPlayerId, chestId }: MatchEndedPayload) => {
       effects.flush();
       setSnapshot((prev) =>
         prev
-          ? { ...prev, state: { ...prev.state, turnPhase: "ENDED", winner, players, stats, mvpPlayerId } }
+          ? { ...prev, state: { ...prev.state, turnPhase: "ENDED", winner, players, stats, mvpPlayerId, chestId } }
           : prev,
       );
     };
@@ -224,6 +225,9 @@ export function useMatchState() {
       fire: (payload) => send((ack) => socket.emit(SOCKET_EVENTS.MATCH_FIRE, payload, ack)),
       toggleItem: (itemId) => send((ack) => socket.emit(SOCKET_EVENTS.MATCH_TOGGLE_ITEM, { itemId }, ack)),
       activatePower: () => send((ack) => socket.emit(SOCKET_EVENTS.MATCH_ACTIVATE_POWER, ack)),
+      setCharging: (charging) => {
+        if (socket.connected) socket.emit(SOCKET_EVENTS.MATCH_CHARGING, charging);
+      },
       setAimHold: (held) => {
         aimHoldRef.current = held;
       },

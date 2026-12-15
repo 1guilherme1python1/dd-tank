@@ -3,7 +3,18 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { after, before, describe, it } from "node:test";
 import express from "express";
-import { AVATAR_IDS, AVATAR_OPTIONS, DEFAULT_AVATAR_ID, type AuthUser, type MatchPlayerState } from "@ddtank/shared";
+import {
+  characterLook,
+  pirateId,
+  pirateLook,
+  isAvatarId,
+  type AvatarId,
+  AVATAR_IDS,
+  AVATAR_OPTIONS,
+  DEFAULT_AVATAR_ID,
+  type AuthUser,
+  type MatchPlayerState,
+} from "@ddtank/shared";
 import { AccountService } from "../src/auth/accounts.js";
 import { FailureRateLimiter, AdminAuth } from "../src/auth/adminAuth.js";
 import { InMemoryRepository } from "../src/db/inMemoryRepository.js";
@@ -28,11 +39,51 @@ function makeAccounts() {
 const ANA = { username: "ana.silva", displayName: "Ana", password: "segredo1" };
 
 describe("avatares: catálogo", () => {
-  it("tem os 6 avatares, com arquivo e nome, e o padrão é o vermelho", () => {
-    assert.deepEqual([...AVATAR_IDS], ["red", "blue", "pink", "street", "neko", "cool"]);
-    assert.equal(AVATAR_OPTIONS.length, 6);
+  it("tem os 7 avatares, com visual e nome, e o padrão é o vermelho", () => {
+    assert.deepEqual([...AVATAR_IDS], ["red", "blue", "pink", "street", "neko", "cool", "pirate"]);
+    assert.equal(AVATAR_OPTIONS.length, 7);
     assert.equal(DEFAULT_AVATAR_ID, "red");
-    assert.equal(AVATAR_OPTIONS.find((o) => o.id === "neko")?.file, "avatar-neko.png");
+    assert.equal(AVATAR_OPTIONS.find((o) => o.id === "neko")?.look.outfit, 3);
+  });
+
+  it("todos os perfis usam o novo corpo e a mochila troca apenas as peças equipadas", () => {
+    const gear = {
+      hat: "hat_crown",
+      weapon: "cannon_classic",
+      offhand: "offhand_shield",
+      ring: "ring_ruby",
+      glasses: "glasses_star",
+      wings: "wings_angel",
+      hair: "hair_flame",
+      clothing: "cloth_knight",
+    } as const;
+    for (const id of [...AVATAR_IDS, "pirate-32401"] as const) {
+      const base = characterLook(id);
+      assert.equal(base.outfit, 0);
+      assert.equal(base.hat, false);
+      assert.notEqual(base.style, 1);
+      assert.deepEqual(characterLook(id, gear), { ...base, outfit: 4, hat: true, style: 1, tone: 2, gear });
+      assert.deepEqual(characterLook(id, {}), base);
+      assert.deepEqual(characterLook(id, { ring: "ring_romance" }), { ...base, gear: { ring: "ring_romance" } });
+    }
+    assert.equal(characterLook("red", { clothing: "cloth_pilot" }).outfit, 2);
+    assert.equal(characterLook("blue", { clothing: "cloth_uniform" }).outfit, 1);
+    assert.equal(characterLook("pirate", { clothing: "cloth_neko" }).outfit, 3);
+    assert.equal(characterLook("pirate-00000").outfit, 0);
+  });
+
+  it("valida as combinações do pirata e preserva o visual", () => {
+    for (const outfit of [0, 1, 2, 3, 4])
+      for (const style of [0, 1, 2, 3])
+        for (const tone of [0, 1, 2, 3, 4, 5])
+          for (const hat of [true, false])
+            for (const effects of [true, false]) {
+              const look = { outfit, style, tone, hat, effects };
+              assert.deepEqual(pirateLook(pirateId(look)), look);
+            }
+    for (const bad of ["pirate-50011", "pirate-00600", "pirate-12345", "pirate-"]) {
+      assert.equal(isAvatarId(bad), false);
+    }
   });
 
   it("a migração adiciona avatar_id com padrão 'red' de forma idempotente", () => {
@@ -176,10 +227,13 @@ function must<T extends { token: string }>(result: { ok: true; value: T } | { ok
 }
 
 describe("avatar na sala e na partida", () => {
-  function setup(identities: { nickname: string; avatarId?: "pink" | "cool" }[]) {
+  function setup(identities: { nickname: string; avatarId?: AvatarId }[]) {
     const room = new RoomManager({
       maxPlayers: 4,
-      adminAuth: new AdminAuth(PASSWORD, new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() })),
+      adminAuth: new AdminAuth(
+        PASSWORD,
+        new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() }),
+      ),
       reconnectGraceMs: 15_000,
       scheduler: noopScheduler,
     });
@@ -199,6 +253,16 @@ describe("avatar na sala e na partida", () => {
     assert.ok(match.start(room.getState()).ok);
     return { room, match };
   }
+
+  it("mantém o visual do pirata da conta até a arena", async () => {
+    const { accounts, repo } = makeAccounts();
+    const session = must(await accounts.register({ ...ANA, avatarId: "pirate" }));
+    const updated = must(await accounts.setAvatar(session.token, { avatarId: "pirate-32401" }));
+    assert.equal((await repo.findUserById(updated.id))?.avatarId, "pirate-32401");
+    const { room, match } = setup([{ nickname: "Ana", avatarId: updated.avatarId }, { nickname: "Beto" }]);
+    assert.equal(room.getState().players[0].avatarId, "pirate-32401");
+    assert.equal(match.getState()?.players.find((p) => p.nickname === "Ana")?.avatarId, "pirate-32401");
+  });
 
   it("o avatar escolhido chega ao jogador da sala e ao personagem da partida", () => {
     const { room, match } = setup([
@@ -220,7 +284,10 @@ describe("avatar na sala e na partida", () => {
   it("sem avatar informado na entrada, o jogador usa o padrão 'red'", () => {
     const room = new RoomManager({
       maxPlayers: 4,
-      adminAuth: new AdminAuth(PASSWORD, new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() })),
+      adminAuth: new AdminAuth(
+        PASSWORD,
+        new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() }),
+      ),
       reconnectGraceMs: 15_000,
       scheduler: noopScheduler,
     });

@@ -1,5 +1,16 @@
-import type { AuthUser, AvatarId, MatchHistoryEntry, PlayerProfileStats } from "@ddtank/shared";
+import {
+  DEFAULT_EQUIPPED_LOADOUT,
+  type AuthUser,
+  type AvatarId,
+  type EquippedLoadout,
+  type EquipmentId,
+  type LootState,
+  type InventoryCounts,
+  type MatchHistoryEntry,
+  type PlayerProfileStats,
+} from "@ddtank/shared";
 import { compareLeaderboard, toHistoryEntry, toProfileStats } from "./derive.js";
+import { drawReward } from "./rewards.js";
 import {
   UsernameTakenError,
   type AppRepository,
@@ -24,6 +35,9 @@ const toAuthUser = (u: UserRecord): AuthUser => ({
 export class InMemoryRepository implements AppRepository {
   private readonly users = new Map<string, UserRecord>();
   private readonly usernames = new Map<string, string>();
+  private readonly inventory = new Map<string, InventoryCounts>();
+  private readonly chests = new Map<string, Map<string, EquipmentId | null>>();
+  private readonly equipment = new Map<string, EquippedLoadout>();
   private readonly sessions = new Map<string, SessionRecord>();
   private readonly matches = new Map<string, MatchRecord>();
 
@@ -53,6 +67,37 @@ export class InMemoryRepository implements AppRepository {
     user.avatarId = avatarId;
   }
 
+  async getUserEquipment(userId: string): Promise<EquippedLoadout> {
+    if (!this.users.has(userId)) throw new Error("Usuário não encontrado.");
+    const saved = this.equipment.get(userId);
+    return saved ? { ...saved } : { ...DEFAULT_EQUIPPED_LOADOUT };
+  }
+
+  async updateUserEquipment(userId: string, equipped: EquippedLoadout): Promise<void> {
+    if (!this.users.has(userId)) throw new Error("Usuário não encontrado.");
+    this.equipment.set(userId, { ...equipped });
+  }
+
+  async getLoot(userId: string): Promise<LootState> {
+    const chests = Array.from(this.chests.get(userId) ?? [])
+      .filter(([, item]) => item === null)
+      .map(([id]) => id);
+    return { quantities: { ...this.inventory.get(userId) }, chests };
+  }
+
+  async openChest(userId: string, matchId: string): Promise<EquipmentId | null> {
+    const chests = this.chests.get(userId);
+    if (!chests?.has(matchId)) return null;
+    const previous = chests.get(matchId);
+    if (previous) return previous;
+    const items = this.inventory.get(userId) ?? {};
+    const item = drawReward(items);
+    items[item] = (items[item] ?? 0) + 1;
+    this.inventory.set(userId, items);
+    chests.set(matchId, item);
+    return item;
+  }
+
   async createSession(session: SessionRecord): Promise<void> {
     this.sessions.set(session.tokenHash, { ...session });
   }
@@ -71,6 +116,11 @@ export class InMemoryRepository implements AppRepository {
   async saveMatch(record: MatchRecord): Promise<boolean> {
     if (this.matches.has(record.id)) return false;
     this.matches.set(record.id, structuredClone(record));
+    for (const { userId } of record.participants) {
+      const chests = this.chests.get(userId) ?? new Map<string, EquipmentId | null>();
+      chests.set(record.id, null);
+      this.chests.set(userId, chests);
+    }
     return true;
   }
 

@@ -145,7 +145,7 @@ export default function ConfigPanel({ config, editable, onChange }: Props) {
             );
           })}
         </div>
-        <p className="font-label text-[12px] text-[#e9d3a6]/70">Cargas iniciais. Durante seu turno, use as teclas 1 a 4.</p>
+        <p className="font-label text-[12px] text-[#e9d3a6]/70">Cargas iniciais. Durante seu turno, use as teclas Z, X, C e V.</p>
       </div>
     </section>
   );

@@ -42,8 +42,14 @@ function respond<T>(ack: ((res: T) => void) | undefined, res: T): void {
 export function registerRoomHandlers(io: AppServer, room: RoomManager, match: MatchManager, deps: SocketDeps): void {
   /** Id da partida em andamento. Gravada uma única vez, quando ela termina. */
   let currentMatchId: string | null = null;
+  let finishedMatchId: string | undefined;
+  const snapshot = () => {
+    const state = match.getState();
+    return state?.turnPhase === "ENDED" ? { ...state, chestId: finishedMatchId } : state;
+  };
 
   const beginMatchRecord = (): void => {
+    finishedMatchId = undefined;
     currentMatchId = randomUUID();
   };
 
@@ -60,14 +66,22 @@ export function registerRoomHandlers(io: AppServer, room: RoomManager, match: Ma
       turnsCount: match.getState()?.turnNumber ?? 0,
       finishedAt: new Date(),
       ended,
+    }).then(async (saved) => {
+      if (!saved) return;
+      const totals = new Map<string, number>();
+      await Promise.all(ended.stats.map(async ({ playerId }) => {
+        const profile = await deps.repo.profileStats(playerId);
+        if (profile) totals.set(playerId, profile.experience);
+      }));
+      room.updateExperience(matchId, totals);
     }).catch((err: unknown) => {
       const message = err instanceof Error ? err.message : String(err);
-      console.error(`[stats] falha ao gravar a partida ${matchId}: ${message}`);
+      console.error(`[stats] falha ao processar a partida ${matchId}: ${message}`);
     });
   };
 
   const broadcastState = (): void => {
-    const state = match.getState();
+    const state = snapshot();
     if (state) io.emit(SOCKET_EVENTS.MATCH_STATE, state);
   };
 
@@ -110,12 +124,14 @@ export function registerRoomHandlers(io: AppServer, room: RoomManager, match: Ma
         io.emit(SOCKET_EVENTS.MATCH_PLAYER_HEALED, event.payload);
         break;
       case "ended":
+        finishedMatchId = currentMatchId ?? undefined;
         room.finishMatch();
         io.emit(SOCKET_EVENTS.MATCH_ENDED, {
           winner: event.winner,
           players: event.players,
           stats: event.stats,
           mvpPlayerId: event.mvpPlayerId,
+          chestId: finishedMatchId,
         });
         persistEndedMatch(event);
         break;
@@ -147,12 +163,22 @@ export function registerRoomHandlers(io: AppServer, room: RoomManager, match: Ma
       // Sem conta válida não há entrada: o token é conferido no banco antes de tocar na sala.
       deps.accounts
         .authenticate(payload?.authToken)
-        .then((user) => {
+        .then(async (user) => {
           if (!user) return respond<JoinAckResponse>(ack, { ok: false, error: JOIN_REQUIRES_ACCOUNT });
-          const result = room.join(socket.id, { playerId: user.id, nickname: user.displayName, avatarId: user.avatarId });
+          const [equipped, profile] = await Promise.all([
+            deps.repo.getUserEquipment(user.id).catch(() => ({})),
+            deps.repo.profileStats(user.id),
+          ]);
+          const result = room.join(socket.id, {
+            playerId: user.id,
+            nickname: user.displayName,
+            experience: profile?.experience ?? 0,
+            avatarId: user.avatarId,
+            equipped,
+          });
           if (result.ok) {
             // Quem entra (ou reconecta) durante a partida recebe o estado completo, com todas as craters.
-            const state = match.getState();
+            const state = snapshot();
             if (state) socket.emit(SOCKET_EVENTS.MATCH_STATE, state);
           }
           respond<JoinAckResponse>(
@@ -237,6 +263,11 @@ export function registerRoomHandlers(io: AppServer, room: RoomManager, match: Ma
       const who = room.requirePlayer(socket.id);
       if (!who.ok) return respond(ack, toAck(who));
       respond(ack, toAck(match.move(who.playerId, payload?.direction)));
+    });
+
+    socket.on(SOCKET_EVENTS.MATCH_CHARGING, (charging) => {
+      const who = room.requirePlayer(socket.id);
+      if (who.ok) match.setCharging(who.playerId, charging);
     });
 
     socket.on(SOCKET_EVENTS.MATCH_AIM, (payload, ack) => {

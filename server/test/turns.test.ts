@@ -319,3 +319,40 @@ describe("vitória", () => {
     assert.equal(match.isActive(), false);
   });
 });
+
+describe("Animação de preparação", () => {
+  it("só publica mudanças do jogador da vez e encerra a pose no disparo", () => {
+    const { match } = setup(["Ana", "Beto"]);
+    const id = activeId(match);
+    const other = stateOf(match).players.find((p) => p.playerId !== id)!;
+    const events: MatchEvent[] = [];
+    match.onEvent((e) => events.push(e));
+    match.setCharging(other.playerId, true);
+    match.setCharging(id, "true");
+    assert.equal(events.length, 0);
+    match.setCharging(id, true);
+    match.setCharging(id, true);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].type, "playerUpdated");
+    assert.equal(playerOf(match, id).charging, true);
+    match.setCharging(id, false);
+    assert.ok(!playerOf(match, id).charging);
+    match.setCharging(id, true);
+    must(match.fire(id, { power: 30 }));
+    match.setCharging(id, true);
+    assert.ok(!playerOf(match, id).charging);
+  });
+
+  it("limpa a pose na troca de turno e na desconexão", () => {
+    const { match, room, seats } = setup(["Ana", "Beto"]);
+    const first = activeId(match);
+    match.setCharging(first, true);
+    must(match.passTurn(first));
+    assert.ok(!playerOf(match, first).charging);
+    const next = activeId(match);
+    match.setCharging(next, true);
+    room.handleDisconnect(seatOf(seats, next).socketId);
+    match.sync(room.getState());
+    assert.ok(!playerOf(match, next).charging);
+  });
+});

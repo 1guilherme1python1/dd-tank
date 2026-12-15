@@ -5,6 +5,7 @@ import {
   MULTI_SHOT_DELAY_MS,
   combatDamageMultiplier,
   combatShotCount,
+  type EquippedLoadout,
   type GameMode,
   type MapId,
   type MatchPlayerState,
@@ -28,7 +29,12 @@ function errorText(result: Outcome): string {
   return result.error;
 }
 
-function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "meadow") {
+function setup(
+  nicknames: string[],
+  mode: GameMode = "2v2",
+  mapId: MapId = "meadow",
+  equipment: EquippedLoadout[] = [],
+) {
   const limiter = new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() });
   const room = new RoomManager({
     maxPlayers: 4,
@@ -42,7 +48,7 @@ function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "mead
   match.onEvent((e) => events.push(e));
   const seats = nicknames.map((nickname, i) => {
     const socketId = `s${i}`;
-    const joined = must(room.join(socketId, { playerId: "acc-" + socketId, nickname }));
+    const joined = must(room.join(socketId, { playerId: "acc-" + socketId, nickname, equipped: equipment[i] }));
     if (i === 0) {
       must(room.authenticateAdmin(socketId, PASSWORD, "test-ip"));
       must(room.updateConfig(socketId, { mode, mapId }));
@@ -188,5 +194,29 @@ describe("habilidades de combate: turno e bloqueios", () => {
     assert.equal(playerOf(ctx.match, ana).moveEnergy, 5);
     assert.equal(errorText(ctx.match.toggleOrUseItem(ana, "power_10")), "Energia insuficiente para este item.");
     assert.deepEqual(playerOf(ctx.match, ana).combatItems, ["attack_plus_2", "trident_x3"]);
+  });
+});
+
+describe("equipamentos na arena", () => {
+  it("aplica a vida, restaura a energia extra e não altera o adversário sem itens", () => {
+    const ctx = setup(["Ana", "Beto"], "2v2", "meadow", [
+      { hair: "hair_aurora", ring: "ring_jade", clothing: "cloth_eclipse" },
+    ]);
+    const {
+      match,
+      ids: [ana, beto],
+    } = ctx;
+    assert.equal(playerOf(match, ana).maxHp, 103);
+    assert.equal(playerOf(match, ana).hp, 103);
+    assert.equal(playerOf(match, ana).maxMoveEnergy, 103);
+    assert.equal(playerOf(match, beto).hp, 100);
+    assert.equal(playerOf(match, beto).maxMoveEnergy, 100);
+    must(match.toggleOrUseItem(ana, "power_10"));
+    assert.equal(playerOf(match, ana).moveEnergy, 93);
+    must(match.passTurn(ana));
+    for (let i = 0; i < 10 && stateOf(match).activePlayerId !== ana; i++)
+      must(match.passTurn(stateOf(match).activePlayerId!));
+    assert.equal(stateOf(match).activePlayerId, ana);
+    assert.equal(playerOf(match, ana).moveEnergy, 103);
   });
 });

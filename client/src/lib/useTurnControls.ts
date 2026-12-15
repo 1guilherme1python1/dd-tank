@@ -1,3 +1,4 @@
+import { CONTROL_TICK_MS, directionForKey } from "./directionKeys";
 import { useEffect, useRef } from "react";
 import { clampAimToBounds, type AimBounds, type Facing, type ItemId } from "@ddtank/shared";
 import { itemForKey } from "./itemKeys";
@@ -24,19 +25,10 @@ interface Options {
 }
 
 export interface TurnControls {
+  holdMove(direction: Facing | null): void;
   /** Mira mais recente enviada (ou confirmada), inclusive a que ainda não voltou do servidor. */
   getAimAngle(): number;
 }
-
-const KEYS = {
-  left: ["arrowleft", "a"],
-  right: ["arrowright", "d"],
-  up: ["arrowup", "w"],
-  down: ["arrowdown", "s"],
-} as const;
-
-/** Intervalo entre envios enquanto a tecla está pressionada (acima do mínimo de 35 ms do servidor). */
-const TICK_MS = 45;
 
 /** Campo de texto: teclas de atalho não devem disparar ações do jogo. */
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -60,6 +52,20 @@ export function useTurnControls({
 }: Options): TurnControls {
   const latest = useRef({ move, aim, pass, toggleItem, activatePower, onAimHold, onLocalAim, onError, aimBounds });
   const angleRef = useRef(aimAngle);
+  const pointer = useRef<Facing | null>(null);
+  const nextMove = useRef(0);
+
+  function step(direction: Facing) {
+    nextMove.current = performance.now() + CONTROL_TICK_MS;
+    void latest.current.move(direction).then((message) => {
+      if (message && !/rápido/.test(message)) latest.current.onError(message);
+    });
+  }
+
+  function holdMove(direction: Facing | null) {
+    pointer.current = enabled ? direction : null;
+    if (enabled && direction) step(direction);
+  }
 
   useEffect(() => {
     latest.current = { move, aim, pass, toggleItem, activatePower, onAimHold, onLocalAim, onError, aimBounds };
@@ -82,13 +88,13 @@ export function useTurnControls({
     };
 
     const setKey = (key: string, value: boolean): boolean => {
-      for (const name of Object.keys(KEYS) as (keyof typeof KEYS)[]) {
-        if ((KEYS[name] as readonly string[]).includes(key)) {
-          held[name] = value;
-          return true;
-        }
+      const direction = directionForKey(key);
+      if (!direction) return false;
+      if (value && !held[direction] && (direction === "left" || direction === "right")) {
+        if (!held.left && !held.right && !pointer.current) step(direction);
       }
-      return false;
+      held[direction] = value;
+      return true;
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -116,11 +122,14 @@ export function useTurnControls({
       setKey(event.key.toLowerCase(), false);
     };
     const release = () => {
+      pointer.current = null;
       held.left = held.right = held.up = held.down = false;
     };
 
     const timer = window.setInterval(() => {
-      if (held.left !== held.right) report(latest.current.move(held.left ? "left" : "right"));
+      const left = held.left || pointer.current === "left";
+      const right = held.right || pointer.current === "right";
+      if (left !== right && performance.now() >= nextMove.current) report(latest.current.move(left ? "left" : "right"));
 
       const aimingNow = held.up !== held.down;
       if (aimingNow !== aimHeld) {
@@ -137,12 +146,13 @@ export function useTurnControls({
           report(latest.current.aim(next));
         }
       }
-    }, TICK_MS);
+    }, CONTROL_TICK_MS);
 
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", release);
     return () => {
+      release();
       window.clearInterval(timer);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
@@ -151,5 +161,5 @@ export function useTurnControls({
     };
   }, [enabled]);
 
-  return { getAimAngle: () => angleRef.current };
+  return { holdMove, getAimAngle: () => angleRef.current };
 }

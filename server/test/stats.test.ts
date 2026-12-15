@@ -120,6 +120,9 @@ describe("gravação e placar", () => {
 
     const ana = await repo.profileStats("u-ana");
     assert.equal(ana?.matchesPlayed, 1);
+    assert.equal(ana?.experience, 130);
+    assert.equal((await repo.profileStats("u-beto"))?.experience, 50);
+    assert.equal((await repo.leaderboard(2))[0].experience, 130);
     assert.equal(ana?.wins, 1);
     assert.equal((await repo.matchHistory(20)).length, 1);
   });

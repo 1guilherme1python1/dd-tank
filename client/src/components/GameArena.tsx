@@ -1,3 +1,5 @@
+import { LevelBadge, ExperienceBar } from "./Level";
+import ChestReward from "./ChestReward";
 import { useEffect, useRef, useState } from "react";
 import {
   AVAILABLE_MAPS,
@@ -96,6 +98,7 @@ function ThinBar({ label, value, max, fill }: { label: string; value: number; ma
 }
 
 interface Props {
+  token?: string;
   room: RoomState;
   me: Player;
   snapshot: MatchSnapshot;
@@ -111,6 +114,7 @@ interface Props {
  * (jogador e status, vento e relógio, minimapa e itens) e uma faixa de comando embaixo.
  */
 export default function GameArena({
+  token,
   room,
   me,
   snapshot,
@@ -272,6 +276,11 @@ export default function GameArena({
   const combat: readonly ItemId[] = myPlayer?.combatItems ?? [];
   // Durante o carregamento da força não dá para ativar item (o servidor também recusa fora da fase AIMING).
   const charging = charge.startedAt !== null;
+  useEffect(() => {
+    if (!charging || !controlsEnabled) return;
+    actions.setCharging(true);
+    return () => actions.setCharging(false);
+  }, [actions, charging, controlsEnabled]);
   const healedThisTurn = myPlayer?.healedThisTurn ?? false;
   const hp = myPlayer?.hp ?? 0;
   const maxHp = myPlayer?.maxHp ?? 0;
@@ -328,6 +337,7 @@ export default function GameArena({
           localPlayerId={me.id}
           clockOffset={clockOffset}
           effects={effects}
+          charging={charging}
         />
       </div>
 
@@ -341,9 +351,12 @@ export default function GameArena({
       {/* Topo esquerdo: retrato do jogador, nome, HP e os demais jogadores */}
       <div className="pointer-events-none absolute left-3 top-3 z-10 flex w-[220px] flex-col gap-2">
         <div className="pixel-panel pointer-events-auto flex items-center gap-2 p-2">
-          <PixelPortrait avatarId={myPlayer?.avatarId ?? "red"} color={myPlayer?.color ?? "#fbbf24"} size={52} />
+          <PixelPortrait avatarId={myPlayer?.avatarId ?? "red"} equipped={myPlayer?.equipped} color={myPlayer?.color ?? "#fbbf24"} size={52} />
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <p className="pixel-font pixel-outline truncate text-[10px] text-yellow-300">{me.nickname}</p>
+            <div className="flex items-center gap-1">
+              <LevelBadge level={myPlayer?.level ?? 1} size={26} />
+              <p className="pixel-font pixel-outline truncate text-[10px] text-yellow-300">{me.nickname}</p>
+            </div>
             {teamTag && (
               <span
                 className="pixel-label self-start border-2 border-[#1b0d06] px-1 text-[12px] leading-tight text-white"
@@ -370,7 +383,8 @@ export default function GameArena({
                     className="h-2 w-2 shrink-0 border border-[#1a0d06]"
                     style={{ backgroundColor: p.color, width: 8, height: 8 }}
                   />
-                  <span className={`pixel-label w-20 truncate text-[13px] text-amber-50 ${p.alive ? "" : "line-through"}`}>
+                  <LevelBadge level={p.level ?? 1} size={22} />
+                  <span className={`pixel-label flex-1 truncate text-[13px] text-amber-50 ${p.alive ? "" : "line-through"}`}>
                     {p.nickname}
                   </span>
                   <span className="pixel-bar-track h-[6px] w-14 shrink-0">
@@ -486,27 +500,31 @@ export default function GameArena({
             {itemSlot("ice", "sm")}
             {itemSlot("invisible", "sm")}
             <div className="ml-1 flex items-center gap-1.5">
-              <PixelButton
-                tone="wood"
-                small
-                disabled={!controlsEnabled}
-                onClick={() => void run(moveAction("left"))}
-                aria-label="Mover para a esquerda"
-              >
-                <UiIcon kind="arrow-left" size={12} />
-              </PixelButton>
-              <PixelButton
-                tone="wood"
-                small
-                disabled={!controlsEnabled}
-                onClick={() => void run(moveAction("right"))}
-                aria-label="Mover para a direita"
-              >
-                <UiIcon kind="arrow-right" size={12} />
-              </PixelButton>
+              {(["left", "right"] as const).map((direction) => (
+                <PixelButton
+                  key={direction}
+                  tone="wood"
+                  small
+                  className="touch-none"
+                  disabled={!controlsEnabled}
+                  onPointerDown={(event) => {
+                    if (event.button !== 0) return;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    controls.holdMove(direction);
+                  }}
+                  onLostPointerCapture={() => controls.holdMove(null)}
+                  onContextMenu={(event) => event.preventDefault()}
+                  onClick={(event) => {
+                    if (event.detail === 0) void run(moveAction(direction));
+                  }}
+                  aria-label={direction === "left" ? "Mover para a esquerda" : "Mover para a direita"}
+                >
+                  <UiIcon kind={direction === "left" ? "arrow-left" : "arrow-right"} size={12} />
+                </PixelButton>
+              ))}
             </div>
             <p className="pixel-label ml-auto text-right text-[12px] leading-snug text-amber-50/90 pixel-outline">
-              A/D mover · W/S mira · Espaço atirar · P passar · 1-8 COMBATE · Z X C V ITENS · B POWER
+              ← → ou A/D mover · ↑ ↓ ou W/S mira · Espaço atirar · P passar · 1-8 COMBATE · Z X C V ITENS · B POWER
             </p>
           </div>
           <PowerBar startedAt={charge.startedAt} myLastPower={myLastPower} />
@@ -518,7 +536,7 @@ export default function GameArena({
             <ThinBar
               label="Energia"
               value={myPlayer?.moveEnergy ?? 0}
-              max={MAX_MOVE_ENERGY}
+              max={myPlayer?.maxMoveEnergy ?? MAX_MOVE_ENERGY}
               fill="linear-gradient(180deg, #cffafe 0%, #22d3ee 45%, #0e7490 100%)"
             />
             <ThinBar label="HP" value={hp} max={maxHp} fill={hpFill(myHpRatio)} />
@@ -537,7 +555,7 @@ export default function GameArena({
       {/* Fim de partida */}
       {state.winner && (
         <div className="absolute inset-0 z-30 flex items-center justify-center overflow-auto bg-black/65 p-4">
-          <div className="parchment flex w-full max-w-2xl flex-col items-center gap-3 p-6 text-center">
+          <div className="parchment my-auto flex w-full max-w-2xl flex-col items-center gap-3 p-6 text-center">
             <div className="flex items-center gap-4">
               <Trophy />
               <div className="flex flex-col items-start">
@@ -557,6 +575,12 @@ export default function GameArena({
               </p>
             )}
 
+            {me.xpReward && me.xpReward.matchId === state.chestId && (
+              <div role="status" className="w-full">
+                <ExperienceBar xp={me.experience} gained={me.xpReward.gained} />
+              </div>
+            )}
+            {token && state.chestId && <ChestReward key={state.chestId} token={token} matchId={state.chestId} />}
             {me.isAdmin ? (
               <div className="flex flex-col items-center gap-2">
                 <div className="flex flex-wrap justify-center gap-2">

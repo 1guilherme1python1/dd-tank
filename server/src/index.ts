@@ -143,7 +143,14 @@ async function main(): Promise<void> {
     res.status(healthy ? 200 : 503).json(body);
   });
 
-  app.use("/api", createApiRouter({ accounts, repo }));
+  app.use(
+    "/api",
+    createApiRouter({
+      accounts,
+      repo,
+      onEquipmentChanged: (userId, equipped) => room.updatePlayerEquipment(userId, equipped),
+    }),
+  );
 
   if (isProduction) {
     if (!existsSync(path.join(clientDist, "index.html"))) {

@@ -9,7 +9,10 @@ import {
   CRATER_MAX_RADIUS,
   CRATER_MIN_RADIUS,
   DEFAULT_AIM_ANGLE,
-  DEFAULT_MAX_HP,
+  combatBonuses,
+  levelProgress,
+  computeCharacterStats,
+  CRITICAL_BONUS,
   EXPLOSION_SETTLE_MS,
   HEAL_AMOUNT,
   ICE_FREEZE_RADIUS,
@@ -265,6 +268,8 @@ export class MatchManager {
 
     const spawnById = new Map(spawns.map((s) => [s.playerId, s]));
     const players: MatchPlayerState[] = room.players.map((p) => {
+      const stats = computeCharacterStats(p.equipped ?? {});
+      const energy = MAX_MOVE_ENERGY + combatBonuses(stats).extraEnergy;
       const spawn = spawnById.get(p.id);
       if (!spawn) throw new Error(`Spawn não definido para ${p.nickname}.`);
       const slopeAngle = computeTerrainSlopeDeg(mask, spawn.x, spawn.y);
@@ -272,7 +277,9 @@ export class MatchManager {
       return {
         playerId: p.id,
         nickname: p.nickname,
+        level: levelProgress(p.experience).level,
         avatarId: p.avatarId,
+        equipped: p.equipped ? { ...p.equipped } : {},
         team: p.team,
         connected: p.connected,
         x: spawn.x,
@@ -280,12 +287,12 @@ export class MatchManager {
         facing: spawn.facing,
         aimAngle: clampAimToBounds(DEFAULT_AIM_ANGLE, bounds),
         slopeAngle,
-        hp: DEFAULT_MAX_HP,
-        maxHp: DEFAULT_MAX_HP,
+        hp: stats.hp,
+        maxHp: stats.hp,
         alive: true,
         color: spawn.color,
-        moveEnergy: MAX_MOVE_ENERGY,
-        maxMoveEnergy: MAX_MOVE_ENERGY,
+        moveEnergy: energy,
+        maxMoveEnergy: energy,
         items: createItemCharges(),
         armedItems: [],
         combatItems: [],
@@ -369,6 +376,7 @@ export class MatchManager {
       if (!current) continue;
       if (p.connected !== current.connected || p.team !== current.team) {
         p.connected = current.connected;
+        if (!p.connected) delete p.charging;
         p.team = current.team;
         changed.push(p);
       }
@@ -469,6 +477,7 @@ export class MatchManager {
     }
 
     // Entra em RESOLVING: nenhuma ação de turno é aceita até o timer de resolução.
+    delete shooter.charging;
     a.turnPhase = "RESOLVING";
     a.notices = [];
     this.clearTurnTimer();
@@ -503,6 +512,10 @@ export class MatchManager {
     }
     // Habilidades de combate (Power, tiros múltiplos, compensação) se combinam com o medalhão por multiplicação.
     const multiplier = combatDamageMultiplier(combat) * (isPowerShot ? POWER_DAMAGE_MULTIPLIER : 1);
+    // Um único sorteio por ação, compartilhado por todos os projéteis.
+    const bonus = combatBonuses(computeCharacterStats(shooter.equipped ?? {}));
+    const critical = !teleport && !isIceShot && bonus.criticalPercent > 0 && this.random() * 100 < bonus.criticalPercent;
+    const offense = (1 + bonus.attackPercent / 100) * (critical ? 1 + CRITICAL_BONUS : 1);
     // Delay do turno: o tiro base e o Power do medalhão. Os itens já cobraram o delay ao ativar.
     a.actionDelay = DELAY_COSTS.baseShot + (isPowerShot ? DELAY_COSTS.powerShot : 0);
     for (const id of armedNow) a.itemDelay += ITEM_DELAY_COSTS[id];
@@ -523,6 +536,7 @@ export class MatchManager {
           kind,
           power,
           multiplier,
+          offense,
           isPowerShot,
           angleOffset,
         });
@@ -532,6 +546,7 @@ export class MatchManager {
     }
     if (!teleport && hitEnemy) stat.shotsHit += 1;
 
+    if (critical && hitEnemy) a.notices.push(`Acerto crítico de ${shooter.nickname}!`);
     const totalDurationMs = Math.max(...projectiles.map((p) => p.launchDelayMs + p.flightDurationMs));
     this.emit({
       type: "shotFired",
@@ -572,6 +587,7 @@ export class MatchManager {
       kind: ProjectileKind;
       power: number;
       multiplier: number;
+      offense: number;
       isPowerShot: boolean;
       /** Desvio em graus em relação à mira (Tridente). 0 para o tiro normal. */
       angleOffset: number;
@@ -639,7 +655,10 @@ export class MatchManager {
       for (const hit of hits) {
         const target = this.playerById(hit.playerId);
         if (!target) continue;
-        const amount = scaleDamage(hit.amount, multiplier);
+        const enemy = this.isEnemy(shooter, target, a.mode);
+        const defense = combatBonuses(computeCharacterStats(target.equipped ?? {})).defensePercent;
+        const factor = enemy ? options.offense * (1 - defense / 100) : 1;
+        const amount = scaleDamage(hit.amount, multiplier * factor);
         target.hp = Math.max(0, target.hp - amount);
         if (target.hp === 0) target.alive = false;
         if (amount > 0) {
@@ -851,6 +870,16 @@ export class MatchManager {
     return { ok: true };
   }
 
+  /** Sinal visual. A força e a resolução continuam exclusivamente em fire(). */
+  setCharging(playerId: string, charging: unknown): void {
+    if (typeof charging !== "boolean" || this.requireTurn(playerId)) return;
+    const player = this.playerById(playerId);
+    if (!player?.alive || !player.connected || !!player.charging === charging) return;
+    if (charging) player.charging = true;
+    else delete player.charging;
+    this.emit({ type: "playerUpdated", player: { ...player } });
+  }
+
   /** Ajusta a mira do jogador da vez, dentro do cone permitido pelo terreno (getAimAngleBounds). */
   aim(playerId: unknown, angle: unknown): Outcome {
     const blocked = this.requireTurn(playerId);
@@ -930,6 +959,7 @@ export class MatchManager {
       previous.combatItems = [];
       previous.healedThisTurn = false;
       previous.powerArmed = false;
+      delete previous.charging;
     }
 
     a.isExtraTurn = previous !== undefined && previous.alive && a.turnOrder[next] === previous.playerId;
@@ -940,7 +970,7 @@ export class MatchManager {
     a.turnEndsAt = this.clock.now() + a.turnSeconds * 1000;
     a.wind = this.drawWind(a);
     const current = this.playerById(a.activePlayerId)!;
-    current.moveEnergy = MAX_MOVE_ENERGY;
+    current.moveEnergy = current.maxMoveEnergy;
     current.armedItems = [];
     current.combatItems = [];
     current.healedThisTurn = false;
@@ -1085,6 +1115,7 @@ export class MatchManager {
     if (!winner) return false;
     a.winner = winner;
     a.turnPhase = "ENDED";
+    for (const player of a.players) delete player.charging;
     this.clearTurnTimer();
     const stats = this.statsList();
     this.emit({ type: "ended", winner, players: this.copyPlayers(), stats, mvpPlayerId: pickMvp(stats) });

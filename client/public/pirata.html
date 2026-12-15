@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inventário • Pirata</title>
+<style>
+*{box-sizing:border-box}
+body{grid-template-columns:minmax(0,1fr);margin:0;min-height:100dvh;display:grid;place-items:center;color:#fff0d2;background:radial-gradient(ellipse at 50% 30%,#522d20,#1a0e10 75%);font:15px system-ui,sans-serif}
+main{width:min(94%,900px);display:grid;grid-template-columns:42% 1fr;border:2px solid #af7434;border-radius:22px;overflow:hidden;background:linear-gradient(#3b2118,#26100e);box-shadow:0 0 0 5px #140907,0 20px 70px #110604;padding:12px;gap:12px;margin:24px auto}
+.stage{position:relative;border:1px solid #875025;border-radius:14px;overflow:hidden;display:grid;align-items:center;background:#23100b}
+#hero{cursor:pointer;width:100%;display:block}
+button{cursor:pointer;color:inherit;font:inherit;border:1px solid #85522d;border-radius:10px;background:#321a13;font-weight:650}
+button:hover{border-color:#ffd78a;filter:brightness(1.13)}
+:focus-visible{outline:3px solid white;outline-offset:1px}
+#pause{position:absolute;top:12px;left:12px;font-size:13px;padding:7px 11px;background:#23100bde}
+section{min-width:0;padding:10px 12px}
+header,.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+header{padding-bottom:13px;border-bottom:1px solid #754421}
+h1{font:bold 30px Georgia;color:#ffda87;margin:0;text-shadow:0 2px 1px #170807}
+#reset{font-size:13px;padding:7px 12px}
+h2{font-size:16px;margin:15px 0 9px}
+#armor{grid-template-columns:repeat(5,minmax(0,1fr))}#armor button{font-size:11px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+.grid button{position:relative;padding:3px 0 7px;background:radial-gradient(ellipse at 50% 38%,#613520,#210f0a 75%);font-size:13px}
+.grid canvas{width:100%;display:block}
+.grid button[aria-pressed=true]{box-shadow:inset 0 0 15px #d48b2066;border-color:#ffd05d;color:#ffdc81;outline:1px solid #ffcf5d}
+.grid button[aria-pressed=true]:after{content:'✓';position:absolute;background:#ffce5c;color:#311807;border-radius:50%;top:4px;right:4px;width:18px;line-height:18px}
+#colors{display:flex;gap:12px;padding:4px}
+#colors button{background:var(--tone);width:30px;height:30px;border-radius:50%;border:1px solid #ffffff66;box-shadow:inset 0 -6px 5px #230b1940}
+#colors [aria-pressed=true]{outline:2px solid #ffcf5d;outline-offset:3px}
+label{display:flex;align-items:center;gap:8px;margin-top:18px;cursor:pointer;font-weight:600}
+input{accent-color:#ffc458;width:19px;height:19px;margin:0}
+@media(max-width:740px){
+ main{grid-template-columns:minmax(0,1fr);max-width:490px;padding:7px;margin:9px auto;gap:3px}
+ .stage{justify-items:center;background:radial-gradient(#663419,#24100b 65%)}
+ #hero{width:auto;height:clamp(215px,34dvh,330px);max-width:100%;object-fit:contain;mask-image:linear-gradient(90deg,transparent,black 12%,black 88%,transparent)}
+ section{padding:7px}h1{font-size:24px}h2{margin:9px 0 6px;font-size:14px}
+ .grid button{font-size:12px}.grid canvas{height:54px;object-fit:contain}header{padding-bottom:7px}label{margin:12px 0 5px}
+}
+</style>
+<main>
+<div class="stage">
+<canvas id="hero" role="button" tabindex="0" title="Clique para pausar ou continuar" width="800" height="1000" aria-label="Animar personagem"></canvas>
+<button id="pause"></button>
+</div>
+<section>
+<header><h1>Inventário</h1><button id="reset">Restaurar</button></header>
+<h2>Armaduras</h2>
+<div class="grid" id="armor"></div>
+<h2>Cabelos</h2>
+<div class="grid" id="cuts"></div>
+<h2>Cor do cabelo</h2>
+<div id="colors"></div>
+<div style="display:flex;flex-wrap:wrap;gap:0 18px"><label><input id="showWeapon" type="checkbox">Exibir arma</label><label><input id="showHat" type="checkbox">Chapéu de pirata</label><label><input id="effects" type="checkbox">Efeitos</label></div>
+</section>
+</main>
+<script src="./pirate-renderer.js"></script>
+<script>
+const get=id=>document.getElementById(id)
+const c=get('hero').getContext('2d')
+const defaults={outfit:2,style:0,tone:0,hat:true,effects:true,weapon:false}
+const lookKey='pirata-visual-v1'
+const selection={...defaults}
+try{
+ const saved=JSON.parse(localStorage.getItem(lookKey))
+ for(const key of ['outfit','style','tone']){
+  if(Number.isInteger(saved?.[key])&&saved[key]>=0&&saved[key]<(key==='tone'?6:key==='outfit'?5:4))selection[key]=saved[key]
+ }
+ if(typeof saved?.effects==='boolean')selection.effects=saved.effects
+ if(typeof saved?.weapon==='boolean')selection.weapon=saved.weapon
+ if(typeof saved?.hat==='boolean')selection.hat=saved.hat
+}catch{}
+const {tones,create}=window.PirateArt
+let renderer=create(c,selection)
+const draw=ms=>renderer.draw(ms,{stage:true,empty:!selection.weapon})
+c.scale(4,4)
+c.translate(-100,-80)
+const canvas=c.canvas
+let elapsed=0, start=performance.now(), frame
+let playing=!matchMedia('(prefers-reduced-motion: reduce)').matches
+function play(now){
+ draw(elapsed+now-start)
+ frame=requestAnimationFrame(play)
+}
+function toggle(){
+ if(playing){
+  cancelAnimationFrame(frame)
+  elapsed=elapsed+performance.now()-start
+ }else{
+  start=performance.now()
+  frame=requestAnimationFrame(play)
+ }
+ playing=!playing
+ get('pause').textContent=playing?'Ⅱ  Pausar':'▶  Animar'
+ canvas.setAttribute('aria-pressed',String(playing))
+}
+canvas.setAttribute('aria-pressed',String(playing))
+canvas.onclick=toggle
+canvas.onkeydown=e=>{
+ if(e.key===' '||e.key==='Enter'){
+  e.preventDefault()
+  if(!e.repeat)toggle()
+ }
+}
+function thumbnails(group,key,names){
+ names.forEach((name,index)=>{
+  const button=document.createElement('button')
+  const icon=document.createElement('canvas')
+  icon.width=240
+  icon.height=190
+  button.append(icon,name)
+  button.onclick=e=>{
+   if(e.detail>1)return
+   equip(key,key==='outfit'&&selection.outfit===index?0:index)
+  }
+  get(group).append(button)
+ })
+}
+thumbnails('armor','outfit',['Nenhuma','Dragão','Glacial','Jade','Real'])
+thumbnails('cuts','style',['Clássico','Espetado','Rabo alto','Chanel'])
+tones.forEach(([name,color],i)=>{
+ const b=document.createElement('button')
+ b.title=name
+ b.setAttribute('aria-label',name)
+ b.style.setProperty('--tone',color)
+ b.onclick=()=>equip('tone',i)
+ get('colors').append(b)
+})
+function refresh(){
+ renderer=create(c,selection)
+ for(const [id,key] of [['armor','outfit'],['cuts','style'],['colors','tone']]){
+  Array.from(get(id).children).forEach((button,i)=>{
+   button.setAttribute('aria-pressed',i===selection[key])
+   if(id==='armor'&&i>0)button.title=i===selection.outfit?'Desequipar armadura':'Equipar armadura'
+   if(id==='colors')return
+   const icon=button.firstChild
+   const options={...selection,[key]:i,hat:false}
+   create(icon.getContext('2d'),options).thumbnail(id,i)
+  })
+ }
+ get('effects').checked=selection.effects
+ get('showWeapon').checked=selection.weapon
+ get('showHat').checked=selection.hat
+ get('pause').textContent=playing?'Ⅱ  Pausar':'▶  Animar'
+ draw(playing?elapsed+performance.now()-start:elapsed)
+}
+function equip(key,value){
+ if(key)selection[key]=value
+ else Object.assign(selection,defaults)
+ try{localStorage.setItem(lookKey,JSON.stringify(selection))}catch{}
+ refresh()
+}
+get('reset').onclick=()=>equip()
+get('effects').onchange=e=>equip('effects',e.target.checked)
+get('showWeapon').onchange=e=>equip('weapon',e.target.checked)
+get('showHat').onchange=e=>equip('hat',e.target.checked)
+get('pause').onclick=toggle
+refresh()
+if(playing)frame=requestAnimationFrame(play)
+</script></html>

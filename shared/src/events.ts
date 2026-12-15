@@ -55,6 +55,7 @@ export const SOCKET_EVENTS = {
   MATCH_DEBUG_CRATER: "match:debugCrater",
   MATCH_MOVE: "match:move",
   MATCH_AIM: "match:aim",
+  MATCH_CHARGING: "match:charging",
   MATCH_PASS_TURN: "match:passTurn",
   MATCH_FIRE: "match:fire",
   MATCH_TOGGLE_ITEM: "match:toggleItem",
@@ -158,6 +159,7 @@ export interface ClientToServerEvents {
 
   [SOCKET_EVENTS.MATCH_DEBUG_CRATER]: (payload: DebugCraterPayload, ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.MATCH_MOVE]: (payload: MatchMovePayload, ack: (res: AckResponse) => void) => void;
+  [SOCKET_EVENTS.MATCH_CHARGING]: (charging: boolean) => void;
   [SOCKET_EVENTS.MATCH_AIM]: (payload: MatchAimPayload, ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.MATCH_PASS_TURN]: (ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.MATCH_FIRE]: (payload: FireShotPayload, ack: (res: AckResponse) => void) => void;

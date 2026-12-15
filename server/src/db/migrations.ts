@@ -14,6 +14,8 @@ export const MIGRATION_STATEMENTS: readonly string[] = [
    )`,
   // Avatar escolhido no cadastro. Idempotente: contas antigas ganham 'red'.
   `ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_id TEXT NOT NULL DEFAULT 'red'`,
+  // Equipamentos da mochila (JSONB). NULL significa loadout padrão inicial.
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS equipment_json JSONB NULL`,
   `CREATE TABLE IF NOT EXISTS auth_sessions (
      token_hash TEXT PRIMARY KEY,
      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -49,6 +51,26 @@ export const MIGRATION_STATEMENTS: readonly string[] = [
      is_mvp BOOLEAN NOT NULL,
      UNIQUE (match_id, user_id)
    )`,
+  `CREATE TABLE IF NOT EXISTS user_inventory (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    item_id TEXT NOT NULL,
+    quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
+    PRIMARY KEY (user_id, item_id)
+  )`,
+  // Antes da coleção persistente só os itens vestidos eram registrados por conta.
+  `INSERT INTO user_inventory (user_id,item_id)
+    SELECT u.id, eq.value FROM users u
+    CROSS JOIN LATERAL jsonb_each_text(CASE WHEN jsonb_typeof(u.equipment_json)='object'
+      THEN u.equipment_json ELSE '{}'::jsonb END) eq WHERE eq.value IS NOT NULL
+    ON CONFLICT DO NOTHING`,
+  `CREATE TABLE IF NOT EXISTS match_chests (
+    user_id TEXT NOT NULL,
+    match_id TEXT NOT NULL,
+    reward_id TEXT,
+    PRIMARY KEY (user_id,match_id),
+    FOREIGN KEY (match_id,user_id) REFERENCES match_participants(match_id,user_id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS match_chests_pending ON match_chests(user_id) WHERE reward_id IS NULL`,
   `CREATE INDEX IF NOT EXISTS match_participants_match_id_idx ON match_participants (match_id)`,
   `CREATE INDEX IF NOT EXISTS match_participants_user_id_idx ON match_participants (user_id)`,
 ];

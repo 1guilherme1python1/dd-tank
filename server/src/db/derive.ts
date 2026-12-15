@@ -1,4 +1,4 @@
-import type { MatchHistoryEntry, PlayerProfileStats, TeamColor } from "@ddtank/shared";
+import { experienceFor, type MatchHistoryEntry, type PlayerProfileStats, type TeamColor } from "@ddtank/shared";
 import type { MatchRecord, PlayerTotals } from "./types.js";
 
 /** Uma casa decimal, em porcentagem. Divisão por zero vira 0. */
@@ -10,6 +10,7 @@ export function percent(part: number, whole: number): number {
 /** Transforma contagens em estatística pública. Taxa de vitória sobre partidas jogadas. */
 export function toProfileStats(t: PlayerTotals): PlayerProfileStats {
   return {
+    experience: experienceFor(t),
     userId: t.userId,
     username: t.username,
     displayName: t.displayName,

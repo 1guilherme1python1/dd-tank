@@ -499,3 +499,39 @@ describe("pendências da Task 5", () => {
     assert.equal(state.players.length, 1);
   });
 });
+
+describe("bônus de equipamentos nos acertos", () => {
+  it("aplica ataque, crítico e defesa juntos antes de arredondar o dano", () => {
+    const { room, match, events } = setup(["Ana", "Beto"]);
+    const state = room.getState();
+    match.reset();
+    // 26 de sorte extra = 52% de chance. O sorteio do teste é fixo em 50%.
+    state.players[0].equipped = {
+      weapon: "plunger_fun",
+      hat: "hat_moon",
+      glasses: "glasses_tactical",
+      hair: "hair_flame",
+      clothing: "cloth_neko",
+      offhand: "offhand_compass",
+      ring: "ring_romance",
+      wings: "wings_phoenix",
+    };
+    state.players[1].equipped = { glasses: "glasses_tide", clothing: "cloth_knight", offhand: "offhand_shield" };
+    must(match.start(state));
+    const before = stateOf(match).players;
+    const [ana, beto] = before;
+    const hit = findHit(match, ana.playerId, beto.playerId, "meadow");
+    assert.ok(hit);
+    must(match.fire(ana.playerId, hit));
+    const projectile = lastShot(events).projectiles[0];
+    assert.ok(projectile.impact.type === "PLAYER");
+    const base = calculateBlastDamages(projectile.impact, before, ana, "2v2", false).find(
+      (h) => h.playerId === beto.playerId,
+    );
+    const entry = projectile.damages.find((d) => d.playerId === beto.playerId);
+    assert.ok(base && entry);
+    // +16 ATQ, +10 DEF e crítico de 20%.
+    assert.equal(entry.amount, Math.round(base.amount * 1.064 * 1.2 * 0.96));
+    assert.ok(stateOf(match).notices.some((text) => text.includes("crítico")));
+  });
+});

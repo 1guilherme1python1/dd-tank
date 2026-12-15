@@ -1,8 +1,10 @@
 import {
   DEFAULT_AVATAR_ID,
+  DEFAULT_EQUIPPED_LOADOUT,
   DEFAULT_MATCH_CONFIG,
   RECONNECT_GRACE_MS,
   type AvatarId,
+  type EquippedLoadout,
   type MatchConfig,
   type Player,
   type RoomPhase,
@@ -19,17 +21,23 @@ const fail = (error: string) => ({ ok: false as const, error });
 
 /** Conta autenticada que entra na sala (o servidor já validou o token da sessão). */
 export interface AccountIdentity {
+  experience?: number;
   /** Id da conta. Também é o id do jogador na sala e na partida. */
   playerId: string;
   nickname: string;
   /** Sprite da conta. Sem ele, entra com o avatar padrão. */
   avatarId?: AvatarId;
+  /** Equipamentos vestidos na mochila. Sem ele, começa com o loadout padrão. */
+  equipped?: EquippedLoadout;
 }
 
 interface Session {
+  experience: number;
+  xpReward?: Player["xpReward"];
   playerId: string;
   nickname: string;
   avatarId: AvatarId;
+  equipped: EquippedLoadout;
   team: TeamColor | null;
   isAdmin: boolean;
   isReady: boolean;
@@ -112,8 +120,11 @@ export class RoomManager {
   private toPlayer(s: Session): Player {
     return {
       id: s.playerId,
+      experience: s.experience,
+      xpReward: s.xpReward,
       nickname: s.nickname,
       avatarId: s.avatarId,
+      equipped: { ...s.equipped },
       team: s.team,
       isAdmin: s.isAdmin,
       isReady: s.isReady,
@@ -140,7 +151,7 @@ export class RoomManager {
     }
 
     const existing = this.sessions.get(identity.playerId);
-    if (existing) return this.takeOver(socketId, existing, identity.avatarId);
+    if (existing) return this.takeOver(socketId, existing, identity.avatarId, identity.equipped);
 
     const nickname = validateNickname(identity.nickname);
     if (!nickname.ok) return fail(nickname.error);
@@ -150,8 +161,10 @@ export class RoomManager {
 
     const session: Session = {
       playerId: identity.playerId,
+      experience: identity.experience ?? 0,
       nickname: nickname.value,
       avatarId: identity.avatarId ?? DEFAULT_AVATAR_ID,
+      equipped: identity.equipped ? { ...identity.equipped } : { ...DEFAULT_EQUIPPED_LOADOUT },
       team: this.config.mode === "2v2" ? this.pickTeam() : null,
       isAdmin: false,
       isReady: false,
@@ -166,16 +179,43 @@ export class RoomManager {
   }
 
   /** A conta já está na sala: o novo socket assume a vaga e o antigo perde o vínculo. */
-  private takeOver(socketId: string, session: Session, avatarId?: AvatarId): Outcome<{ playerId: string }> {
+  private takeOver(
+    socketId: string,
+    session: Session,
+    avatarId?: AvatarId,
+    equipped?: EquippedLoadout,
+  ): Outcome<{ playerId: string }> {
     if (session.socketId) this.socketToPlayer.delete(session.socketId);
     this.clearGrace(session);
-    // Reentrar com o perfil já trocado: o avatar novo vale na vaga existente.
+    // Reentrar com o perfil já trocado: o avatar e os equipamentos novos valem na vaga existente.
     if (avatarId) session.avatarId = avatarId;
+    if (equipped) session.equipped = { ...equipped };
     session.connected = true;
     session.socketId = socketId;
     this.socketToPlayer.set(socketId, session.playerId);
     this.notify();
     return { ok: true, playerId: session.playerId };
+  }
+
+  /** Só publica o ganho depois de a partida ter sido gravada. */
+  updateExperience(matchId: string, totals: Map<string, number>): void {
+    let changed = false;
+    for (const [id, total] of totals) {
+      const session = this.sessions.get(id);
+      if (!session || total < session.experience || session.xpReward?.matchId === matchId) continue;
+      session.xpReward = { matchId, gained: total - session.experience };
+      session.experience = total;
+      changed = true;
+    }
+    if (changed) this.notify();
+  }
+
+  /** Atualiza os equipamentos de um jogador presente na sala (reflete na hora no Lobby). */
+  updatePlayerEquipment(playerId: string, equipped: EquippedLoadout): void {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    session.equipped = { ...equipped };
+    this.notify();
   }
 
   handleDisconnect(socketId: string): void {

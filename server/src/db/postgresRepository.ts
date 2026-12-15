@@ -1,12 +1,19 @@
 import type pg from "pg";
 import {
   avatarOrDefault,
+  isEquipmentId,
+  sanitizeEquippedLoadout,
   type AuthUser,
   type AvatarId,
+  type EquippedLoadout,
+  type EquipmentId,
+  type LootState,
+  type InventoryCounts,
   type MatchHistoryEntry,
   type PlayerProfileStats,
 } from "@ddtank/shared";
 import { toHistoryEntry, toProfileStats } from "./derive.js";
+import { drawReward } from "./rewards.js";
 import {
   UsernameTakenError,
   type AppRepository,
@@ -118,6 +125,70 @@ export class PostgresRepository implements AppRepository {
     if (!rowCount) throw new Error("Usuário não encontrado.");
   }
 
+  async getUserEquipment(userId: string): Promise<EquippedLoadout> {
+    const { rows } = await this.pool.query(`SELECT equipment_json FROM users WHERE id = $1`, [userId]);
+    if (!rows[0]) throw new Error("Usuário não encontrado.");
+    return sanitizeEquippedLoadout(rows[0].equipment_json);
+  }
+
+  async updateUserEquipment(userId: string, equipped: EquippedLoadout): Promise<void> {
+    const { rowCount } = await this.pool.query(`UPDATE users SET equipment_json = $2::jsonb WHERE id = $1`, [
+      userId,
+      JSON.stringify(equipped),
+    ]);
+    if (!rowCount) throw new Error("Usuário não encontrado.");
+  }
+
+  private async owned(userId: string, db: pg.Pool | pg.PoolClient): Promise<InventoryCounts> {
+    const { rows } = await db.query("SELECT item_id, quantity FROM user_inventory WHERE user_id=$1", [userId]);
+    const counts: InventoryCounts = {};
+    for (const { item_id, quantity } of rows) if (isEquipmentId(item_id)) counts[item_id] = quantity;
+    return counts;
+  }
+
+  async getLoot(userId: string): Promise<LootState> {
+    const { rows } = await this.pool.query(
+      "SELECT match_id FROM match_chests WHERE user_id=$1 AND reward_id IS NULL ORDER BY match_id",
+      [userId],
+    );
+    return { quantities: await this.owned(userId, this.pool), chests: rows.map((row) => row.match_id) };
+  }
+
+  async openChest(userId: string, matchId: string): Promise<EquipmentId | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // Serializa aberturas de baús distintos da mesma conta, inclusive em duas abas.
+      await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [userId]);
+      const keys = [userId, matchId];
+      const { rows } = await client.query(
+        "SELECT reward_id FROM match_chests WHERE user_id=$1 AND match_id=$2 FOR UPDATE",
+        keys,
+      );
+      if (!rows.length) {
+        await client.query("ROLLBACK");
+        return null;
+      }
+      let item: EquipmentId = rows[0].reward_id;
+      if (!item) {
+        item = drawReward(await this.owned(userId, client));
+        await client.query(
+          `INSERT INTO user_inventory(user_id,item_id) VALUES($1,$2)
+          ON CONFLICT(user_id,item_id) DO UPDATE SET quantity=user_inventory.quantity+1`,
+          [userId, item],
+        );
+        await client.query("UPDATE match_chests SET reward_id=$3 WHERE user_id=$1 AND match_id=$2", [...keys, item]);
+      }
+      await client.query("COMMIT");
+      return item;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async createSession(session: SessionRecord): Promise<void> {
     await this.pool.query(
       `INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)`,
@@ -191,6 +262,7 @@ export class PostgresRepository implements AppRepository {
             p.isMvp,
           ],
         );
+        await client.query("INSERT INTO match_chests (user_id,match_id) VALUES ($1,$2)", [p.userId, record.id]);
       }
       await client.query("COMMIT");
       return true;
