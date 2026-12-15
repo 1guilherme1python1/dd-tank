@@ -730,6 +730,232 @@ button.lobby-slot:hover {
   color: #fde68a;
 }
 
+/* Cartão DDTank: moldura dupla, vinheta quente e cantoneiras de latão nos quatro cantos. */
+.lobby-card--ddtank {
+  box-shadow:
+    0 0 0 2px var(--ink),
+    inset 0 0 0 2px var(--ink),
+    inset 0 0 0 5px rgba(20, 10, 4, 0.55),
+    inset 0 0 18px var(--team);
+  transition: box-shadow 0.3s steps(4);
+}
+.lobby-card--ready {
+  box-shadow:
+    0 0 0 2px var(--ink),
+    0 0 16px rgba(251, 191, 36, 0.75),
+    inset 0 0 0 2px var(--ink),
+    inset 0 0 0 5px #fde68a,
+    inset 0 0 22px rgba(251, 191, 36, 0.45);
+}
+.lobby-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center 60%, rgba(0, 0, 0, 0) 38%, rgba(10, 5, 2, 0.78) 100%);
+}
+.lobby-corner {
+  position: absolute;
+  z-index: 20;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  background: linear-gradient(135deg, #fef3c7 0%, #d4a017 45%, #8a5a12 100%);
+}
+.lobby-corner--tl {
+  top: -3px;
+  left: -3px;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+.lobby-corner--tr {
+  top: -3px;
+  right: -3px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+.lobby-corner--bl {
+  bottom: -3px;
+  left: -3px;
+  clip-path: polygon(0 0, 0 100%, 100% 100%);
+}
+.lobby-corner--br {
+  bottom: -3px;
+  right: -3px;
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+
+/* Círculo rúnico: gira bem devagar atrás do personagem. */
+.lobby-rune {
+  transform-origin: 50% 50%;
+  animation: lobby-rune-spin 60s linear infinite;
+}
+@keyframes lobby-rune-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Respiração em degraus: o personagem sobe e desce 2px, sem interpolar (pixel art). */
+.lobby-breathe {
+  transform-origin: 50% 100%;
+  animation: lobby-breathe 2.4s steps(3, end) infinite;
+}
+@keyframes lobby-breathe {
+  0% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+/* Balão de fala branco estilo quadrinhos, com pontinha apontando para o personagem. */
+.lobby-bubble {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 30;
+  transform: translateX(-50%);
+  padding: 6px 10px;
+  white-space: nowrap;
+  font-family: var(--font-label);
+  font-size: 15px;
+  line-height: 1;
+  color: #1b0d06;
+  background: #fffdf5;
+  border: 3px solid #1b0d06;
+  box-shadow: 3px 3px 0 #1b0d06;
+  animation: lobby-bubble-in 0.2s steps(3, end) both;
+}
+.lobby-bubble::after {
+  content: "";
+  position: absolute;
+  bottom: -9px;
+  left: 50%;
+  width: 12px;
+  height: 12px;
+  background: #fffdf5;
+  border-right: 3px solid #1b0d06;
+  border-bottom: 3px solid #1b0d06;
+  transform: translateX(-50%) rotate(45deg);
+}
+@keyframes lobby-bubble-in {
+  from {
+    transform: translateX(-50%) scale(0.5);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(-50%) scale(1);
+    opacity: 1;
+  }
+}
+
+/* Botão 💬 do próprio cartão e o menu de falas rápidas. */
+.lobby-chat-button {
+  width: 28px;
+  height: 26px;
+  font-size: 14px;
+  line-height: 1;
+  background: #3b2314;
+  border: 2px solid #1b0d06;
+  box-shadow: 0 2px 0 #1b0d06;
+  cursor: pointer;
+}
+.lobby-chat-button:hover {
+  background: #5b3a1f;
+}
+.lobby-chat-menu {
+  position: absolute;
+  right: 0;
+  top: 32px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 170px;
+  padding: 6px;
+  background: #24140b;
+  border: 3px solid #1b0d06;
+  box-shadow: 4px 4px 0 #1b0d06;
+}
+.lobby-chat-item {
+  font-family: var(--font-label);
+  font-size: 14px;
+  text-align: left;
+  padding: 4px 6px;
+  color: #fffdf5;
+  background: #3b2314;
+  border: 2px solid #1b0d06;
+  cursor: pointer;
+}
+.lobby-chat-item:hover {
+  background: #78350f;
+}
+
+/* Medalhão circular de nível: aro de bronze, prata ou ouro conforme a faixa. */
+.lobby-medal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 4px solid;
+  box-shadow: inset 0 0 0 2px #1b0d06, 0 3px 0 #1b0d06;
+  font-family: var(--font-pixel);
+  font-size: 8px;
+  line-height: 1;
+  white-space: nowrap;
+  color: #fff7ed;
+  text-shadow: 1px 1px 0 #1b0d06;
+}
+.lobby-medal--bronze {
+  border-color: #b45309;
+  background: radial-gradient(circle, #d97706 0%, #92400e 75%);
+}
+.lobby-medal--silver {
+  border-color: #cbd5e1;
+  background: radial-gradient(circle, #f1f5f9 0%, #64748b 75%);
+  color: #0f172a;
+  text-shadow: none;
+}
+.lobby-medal--gold {
+  border-color: #fde68a;
+  background: radial-gradient(circle, #fffbeb 0%, #f59e0b 60%, #b45309 100%);
+  color: #2b1606;
+  text-shadow: none;
+  box-shadow: inset 0 0 0 2px #1b0d06, 0 0 12px rgba(251, 191, 36, 0.9);
+}
+
+/* Faixa de status no canto inferior esquerdo: pergaminho/madeira com borda escura. */
+.lobby-plate {
+  font-family: var(--font-pixel);
+  font-size: 8px;
+  line-height: 1.2;
+  padding: 6px 8px;
+  white-space: nowrap;
+  border: 2px solid #1b0d06;
+  box-shadow: 0 3px 0 #1b0d06;
+}
+.lobby-plate--ready {
+  background: #10b981;
+  color: #052e16;
+}
+.lobby-plate--owner {
+  background: linear-gradient(180deg, #fde68a 0%, #d97706 100%);
+  color: #2b1606;
+}
+.lobby-plate--wait {
+  background: #78350f;
+  color: #fde68a;
+}
+.lobby-plate--off {
+  background: #44403c;
+  color: #e7e5e4;
+}
+
 /* Etiqueta retangular pixel art (mapa, modo, regras). */
 .pixel-tag {
   font-family: var(--font-label);

@@ -14,22 +14,21 @@ import {
   type MapId,
   type Player,
 } from "@ddtank/shared";
-import { AdminAuth, FailureRateLimiter } from "../src/auth/adminAuth.js";
+import { FailureRateLimiter } from "../src/auth/rateLimiter.js";
 import { planSpawns } from "../src/match/layout.js";
 import { MatchManager } from "../src/match/MatchManager.js";
 import { RoomManager, type Outcome } from "../src/room/RoomManager.js";
 import { FakeClock } from "./fakeClock.js";
 
-const MAPS: MapId[] = ["meadow", "canyon", "islands"];
+const MAPS: MapId[] = ["meadow", "canyon", "islands", "fortress", "skyruins", "volcano"];
 const PASSWORD = "s3cret";
 const R = PLAYER_RADIUS;
 const noopScheduler = { setTimeout: () => 0, clearTimeout: () => {} };
 
 function makeRoom(): RoomManager {
   const limiter = new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() });
-  return new RoomManager({
+  return new RoomManager({ roomId: "t", roomNumber: 1, roomName: "Teste",
     maxPlayers: 4,
-    adminAuth: new AdminAuth(PASSWORD, limiter),
     reconnectGraceMs: 15_000,
     scheduler: noopScheduler,
   });
@@ -48,7 +47,7 @@ function errorText(result: Outcome): string {
 
 interface Seat {
   socketId: string;
-  playerId: string;
+  playerId: string;
 }
 
 /**
@@ -64,7 +63,6 @@ function startedRoom(nicknames: string[], mode: GameMode = "2v2", mapId: MapId =
     const socketId = `s${i}`;
     const joined = must(room.join(socketId, { playerId: "acc-" + socketId, nickname: nick }));
     if (i === 0) {
-      must(room.authenticateAdmin(socketId, PASSWORD, "test-ip"));
       must(room.updateConfig(socketId, { mode, mapId }));
     }
     seats.set(nick, { socketId, playerId: joined.playerId });
@@ -167,7 +165,7 @@ describe("spawn", () => {
 
       for (const mode of ["ffa", "2v2"] as const) {
         const players = playersFor(mode);
-        const spawns = planSpawns(mask, mode, players);
+        const spawns = planSpawns(mask, mode, players, map);
         assert.equal(spawns.length, players.length, `${map}/${mode}: um spawn por jogador`);
 
         for (const s of spawns) {
@@ -223,7 +221,6 @@ describe("match:debugCrater", () => {
 
     const lobby = makeRoom();
     must(lobby.join("s0", { playerId: "acc-s0", nickname: "Ana" }));
-    must(lobby.authenticateAdmin("s0", PASSWORD, "test-ip"));
     assert.match(errorText(lobby.requireAdminPlaying("s0")), /durante a partida/);
   });
 

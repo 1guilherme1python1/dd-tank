@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { AccountService, hashPassword, validatePassword, validateUsername, verifyPassword } from "../src/auth/accounts.js";
-import { FailureRateLimiter } from "../src/auth/adminAuth.js";
+import { FailureRateLimiter } from "../src/auth/rateLimiter.js";
 import { InMemoryRepository } from "../src/db/inMemoryRepository.js";
 
 function setup() {

@@ -66,7 +66,7 @@ export default function ConfigPanel({ config, editable, onChange }: Props) {
         <span className="pixel-font text-[10px] text-[#fde68a]" style={{ textShadow: "1px 1px 0 #1b0d06" }}>
           Regras da partida
         </span>
-        {!editable && <span className="text-xs text-[#e9d3a6]/70">Somente o admin edita</span>}
+        {!editable && <span className="text-xs text-[#e9d3a6]/70">Dono da sala edita</span>}
       </div>
 
       <Field label="Modo">
@@ -145,7 +145,7 @@ export default function ConfigPanel({ config, editable, onChange }: Props) {
             );
           })}
         </div>
-        <p className="font-label text-[12px] text-[#e9d3a6]/70">Cargas iniciais. Durante seu turno, use as teclas 1 a 4.</p>
+        <p className="font-label text-[12px] text-[#e9d3a6]/70">Cargas iniciais. Durante seu turno, use as teclas 1 a 8 e Z, X, C, V.</p>
       </div>
     </section>
   );

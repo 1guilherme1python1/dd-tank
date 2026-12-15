@@ -10,7 +10,6 @@ dotenv.config({ path: path.resolve(here, "../../.env"), quiet: true });
 
 export interface AppConfig {
   port: number;
-  adminPassword: string;
   maxPlayers: number;
   nodeEnv: string;
   /** ATENÇÃO: contém a senha do banco. Use describeDatabaseUrl() para logar. */
@@ -38,7 +37,8 @@ export class ConfigError extends Error {
   }
 }
 
-const REQUIRED_VARS = ["PORT", "ADMIN_PASSWORD", "MAX_PLAYERS", "DATABASE_URL"] as const;
+/** ADMIN_PASSWORD não é mais lida: quem cria a sala é o dono, sem senha. Se o .env ainda a tiver, é ignorada. */
+const REQUIRED_VARS = ["PORT", "MAX_PLAYERS", "DATABASE_URL"] as const;
 
 /** Aceita só URLs postgres:// ou postgresql:// com host. A mensagem de erro não repete o valor. */
 function parseDatabaseUrl(raw: string): string {
@@ -66,10 +66,7 @@ function parseBoundedInteger(name: string, raw: string, min: number, max: number
   return value;
 }
 
-/**
- * Valida as variáveis de ambiente e devolve a configuração tipada.
- * ATENÇÃO: o retorno contém ADMIN_PASSWORD. Nunca logue este objeto inteiro.
- */
+/** Valida as variáveis de ambiente e devolve a configuração tipada. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const missing = REQUIRED_VARS.filter((name) => !env[name]?.trim());
   if (missing.length > 0) {
@@ -81,7 +78,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   return {
     port: parseBoundedInteger("PORT", env.PORT as string, 1, 65535),
-    adminPassword: (env.ADMIN_PASSWORD as string).trim(),
     maxPlayers: parseBoundedInteger("MAX_PLAYERS", env.MAX_PLAYERS as string, 1, 16),
     nodeEnv: env.NODE_ENV?.trim() || "development",
     databaseUrl: parseDatabaseUrl(env.DATABASE_URL as string),

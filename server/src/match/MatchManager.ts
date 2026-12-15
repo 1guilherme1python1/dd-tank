@@ -2,7 +2,6 @@ import {
   BLAST_RADIUS,
   DAMAGE_RADIUS,
   POWER_CRATER_MULTIPLIER,
-  POWER_DAMAGE_MULTIPLIER,
   POWER_MAX_CHARGES,
   POWER_SPLASH_MULTIPLIER,
   CRATER_DEFAULT_RADIUS,
@@ -501,8 +500,8 @@ export class MatchManager {
     } else if (!teleport && !isIceShot) {
       shooter.powerCharges = Math.min(POWER_MAX_CHARGES, shooter.powerCharges + 1);
     }
-    // Habilidades de combate (Power, tiros múltiplos, compensação) se combinam com o medalhão por multiplicação.
-    const multiplier = combatDamageMultiplier(combat) * (isPowerShot ? POWER_DAMAGE_MULTIPLIER : 1);
+    // Bônus de dano (Power das habilidades + POWER armado) somam entre si; tiros múltiplos compensam por multiplicação.
+    const multiplier = combatDamageMultiplier(combat, isPowerShot);
     // Delay do turno: o tiro base e o Power do medalhão. Os itens já cobraram o delay ao ativar.
     a.actionDelay = DELAY_COSTS.baseShot + (isPowerShot ? DELAY_COSTS.powerShot : 0);
     for (const id of armedNow) a.itemDelay += ITEM_DELAY_COSTS[id];
@@ -951,7 +950,7 @@ export class MatchManager {
 
   /**
    * Próximo jogador que de fato joga. Quem está congelado perde a vez: o contador desce 1, o delay vai para
-   * depois dos jogadores livres (max(delay + 350, menor delay livre + 10)) e a escolha continua.
+   * logo depois dos jogadores livres (max(delay, menor delay livre) + 10) e a escolha continua.
    * Guarda: se todos os vivos estão congelados, o menor contador desce de todos, para alguém descongelar e agir.
    */
   private pickTurnIndex(a: ActiveMatch, fromIndex: number): number {
@@ -975,7 +974,8 @@ export class MatchManager {
       candidate.frozenTurns -= 1;
       const free = a.players.filter((p) => p.alive && p.frozenTurns === 0 && p.playerId !== candidate.playerId);
       const minFree = free.length > 0 ? Math.min(...free.map((p) => p.delay)) : null;
-      candidate.delay = minFree === null ? candidate.delay + 350 : Math.max(candidate.delay + 350, minFree + 10);
+      // Sem acumular penalidade: o congelado fica logo atrás do jogador livre mais lento que ainda não jogou.
+      candidate.delay = Math.max(candidate.delay, minFree ?? candidate.delay) + 10;
       a.notices.push(
         candidate.frozenTurns > 0
           ? `${candidate.nickname} está congelado! (${candidate.frozenTurns} turno restante)`
@@ -1170,7 +1170,7 @@ export class MatchManager {
   private plan(room: RoomState): Outcome<{ mask: Uint8Array; spawns: SpawnAssignment[] }> {
     try {
       const mask = generateTerrainMask(room.config.mapId);
-      const spawns = planSpawns(mask, room.config.mode, room.players);
+      const spawns = planSpawns(mask, room.config.mode, room.players, room.config.mapId);
       return { ok: true, mask, spawns };
     } catch (err) {
       return fail(err instanceof Error ? err.message : "Não foi possível montar a partida.");

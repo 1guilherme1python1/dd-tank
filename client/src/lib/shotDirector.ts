@@ -49,6 +49,9 @@ const DEBRIS_COLORS: Record<MapId, string[]> = {
   meadow: ["#4ade80", "#65a30d", "#92400e", "#a16207"],
   canyon: ["#d97706", "#b45309", "#fde68a", "#9a3412"],
   islands: ["#6b7280", "#a3a3a3", "#84cc16", "#57534e"],
+  fortress: ["#a8a29e", "#78716c", "#57534e", "#d6d3d1"],
+  skyruins: ["#5eead4", "#67e8f9", "#94a3b8", "#0f766e"],
+  volcano: ["#44403c", "#f97316", "#1c1917", "#78350f"],
 };
 
 function lifetime(fx: Fx): number {
@@ -148,7 +151,7 @@ export class ShotDirector {
     this.fx = [];
   }
 
-  /** Cura: "+30 HP" flutuando sobre o personagem e partículas verdes subindo. */
+  /** Cura: "+75 HP" flutuando sobre o personagem e partículas verdes subindo. */
   addHeal(x: number, y: number, amount: number, now: number): void {
     const baseX = clampX(x);
     const baseY = clampY(y - PLAYER_RADIUS - 30);

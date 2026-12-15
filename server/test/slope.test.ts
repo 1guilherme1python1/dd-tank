@@ -9,7 +9,7 @@ import {
   type MatchPlayerState,
   type MatchState,
 } from "@ddtank/shared";
-import { AdminAuth, FailureRateLimiter } from "../src/auth/adminAuth.js";
+import { FailureRateLimiter } from "../src/auth/rateLimiter.js";
 import { MatchManager } from "../src/match/MatchManager.js";
 import { RoomManager, type Outcome } from "../src/room/RoomManager.js";
 import { FakeClock } from "./fakeClock.js";
@@ -26,9 +26,8 @@ function must<T extends object>(result: Outcome<T>): { ok: true } & T {
 /** Partida pronta com relógio falso. Ana é sempre o admin (s0). */
 function setup(nicknames: string[], mode: GameMode, mapId: MapId) {
   const limiter = new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() });
-  const room = new RoomManager({
+  const room = new RoomManager({ roomId: "t", roomNumber: 1, roomName: "Teste",
     maxPlayers: 4,
-    adminAuth: new AdminAuth(PASSWORD, limiter),
     reconnectGraceMs: 15_000,
     scheduler: noopScheduler,
   });
@@ -38,7 +37,6 @@ function setup(nicknames: string[], mode: GameMode, mapId: MapId) {
     const socketId = `s${i}`;
     must(room.join(socketId, { playerId: "acc-" + socketId, nickname: nickname }));
     if (i === 0) {
-      must(room.authenticateAdmin(socketId, PASSWORD, "test-ip"));
       must(room.updateConfig(socketId, { mode, mapId }));
     }
   });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  BLAST_RADIUS,
   EXPLOSION_SETTLE_MS,
   PLAYER_RADIUS,
   PROJECTILE_RADIUS,
@@ -13,7 +14,7 @@ import {
   type MatchShotFiredPayload,
   type MatchState,
 } from "@ddtank/shared";
-import { AdminAuth, FailureRateLimiter } from "../src/auth/adminAuth.js";
+import { FailureRateLimiter } from "../src/auth/rateLimiter.js";
 import { MatchManager, type MatchEvent } from "../src/match/MatchManager.js";
 import { RoomManager, type Outcome } from "../src/room/RoomManager.js";
 import { FakeClock } from "./fakeClock.js";
@@ -37,9 +38,8 @@ interface Seat {
 
 function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "meadow") {
   const limiter = new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() });
-  const room = new RoomManager({
+  const room = new RoomManager({ roomId: "t", roomNumber: 1, roomName: "Teste",
     maxPlayers: 4,
-    adminAuth: new AdminAuth(PASSWORD, limiter),
     reconnectGraceMs: 15_000,
     scheduler: noopScheduler,
   });
@@ -52,7 +52,6 @@ function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "mead
     const socketId = `s${i}`;
     const joined = must(room.join(socketId, { playerId: "acc-" + socketId, nickname: nickname }));
     if (i === 0) {
-      must(room.authenticateAdmin(socketId, PASSWORD, "test-ip"));
       must(room.updateConfig(socketId, { mode, mapId }));
     }
     seats.push({ socketId, playerId: joined.playerId });
@@ -150,7 +149,7 @@ describe("disparo: ciclo AIMING -> RESOLVING -> próximo turno", () => {
     const shot = shotsOf(events)[0].projectiles[0];
     assert.notEqual(shot.impact.type, "OUT_OF_BOUNDS");
     assert.ok(shot.crater);
-    assert.equal(shot.crater.radius, 56);
+    assert.equal(shot.crater.radius, BLAST_RADIUS);
     assert.equal(stateOf(match).craters.length, 1);
   });
 
@@ -169,7 +168,7 @@ describe("disparo: ciclo AIMING -> RESOLVING -> próximo turno", () => {
     const ana = stateOf(match).activePlayerId!;
     const beto = stateOf(match).turnOrder.find((id) => id !== ana)!;
 
-    for (let round = 0; round < 8 && !stateOf(match).winner; round++) {
+    for (let round = 0; round < 30 && !stateOf(match).winner; round++) {
       if (stateOf(match).activePlayerId === beto) {
         must(match.passTurn(beto));
         continue;

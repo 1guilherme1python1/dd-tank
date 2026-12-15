@@ -6,8 +6,6 @@ import express from "express";
 import pg from "pg";
 import { Server } from "socket.io";
 import {
-  ADMIN_ATTEMPT_WINDOW_MS,
-  ADMIN_MAX_FAILED_ATTEMPTS,
   HEALTH_PATH,
   LOGIN_ATTEMPT_WINDOW_MS,
   LOGIN_MAX_FAILED_ATTEMPTS,
@@ -17,17 +15,15 @@ import {
   type ServerToClientEvents,
 } from "@ddtank/shared";
 import { AccountService } from "./auth/accounts.js";
-import { AdminAuth, FailureRateLimiter } from "./auth/adminAuth.js";
+import { FailureRateLimiter } from "./auth/rateLimiter.js";
 import { ConfigError, describeDatabaseUrl, loadConfig } from "./config.js";
 import { runMigrations } from "./db/migrations.js";
 import { PostgresRepository } from "./db/postgresRepository.js";
 import type { AppRepository } from "./db/types.js";
 import { createApiRouter } from "./http/apiRoutes.js";
-import { MatchManager } from "./match/MatchManager.js";
-import { RoomManager } from "./room/RoomManager.js";
+import { RoomRegistry } from "./room/RoomRegistry.js";
 import { registerRoomHandlers } from "./room/registerRoomHandlers.js";
 
-const DEFAULT_ADMIN_PASSWORD = "changeme";
 const DB_CONNECT_ATTEMPTS = 10;
 const DB_CONNECT_DELAY_MS = 2000;
 const HEALTH_DB_TIMEOUT_MS = 2000;
@@ -39,10 +35,6 @@ try {
   const message = err instanceof ConfigError ? err.message : String(err);
   console.error(`[config] Falha ao iniciar: ${message}`);
   process.exit(1);
-}
-
-if (config.adminPassword === DEFAULT_ADMIN_PASSWORD) {
-  console.warn("[config] ADMIN_PASSWORD está com o valor padrão. Troque-o antes de expor o servidor.");
 }
 
 // src/index.ts ou dist/index.js -> ../../client/dist
@@ -109,20 +101,16 @@ async function main(): Promise<void> {
   const httpServer = http.createServer(app);
   const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer);
 
-  const room = new RoomManager({
+  // Hub de salas: cada sala tem seu RoomManager e seu MatchManager. Quem cria a sala é o dono.
+  const registry = new RoomRegistry({
     maxPlayers: config.maxPlayers,
-    adminAuth: new AdminAuth(
-      config.adminPassword,
-      new FailureRateLimiter({ maxFailures: ADMIN_MAX_FAILED_ATTEMPTS, windowMs: ADMIN_ATTEMPT_WINDOW_MS }),
-    ),
     reconnectGraceMs: RECONNECT_GRACE_MS,
   });
-  const match = new MatchManager();
   const accounts = new AccountService({
     repo,
     loginLimiter: new FailureRateLimiter({ maxFailures: LOGIN_MAX_FAILED_ATTEMPTS, windowMs: LOGIN_ATTEMPT_WINDOW_MS }),
   });
-  registerRoomHandlers(io, room, match, { accounts, repo });
+  registerRoomHandlers(io, registry, { accounts, repo, maxPlayers: config.maxPlayers });
 
   app.get(HEALTH_PATH, async (_req, res) => {
     let database: HealthResponse["database"] = "ok";
@@ -185,7 +173,7 @@ async function main(): Promise<void> {
     if (stopping) return;
     stopping = true;
     console.log(`[server] ${signal} recebido, encerrando...`);
-    match.reset(); // cancela o timer do turno
+    registry.closeAll(); // cancela os timers de cada partida e de reconexão
     io.close();
     repo
       .close()

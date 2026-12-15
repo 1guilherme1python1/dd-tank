@@ -16,7 +16,7 @@ import {
   type MatchShotFiredPayload,
   type MatchState,
 } from "@ddtank/shared";
-import { AdminAuth, FailureRateLimiter } from "../src/auth/adminAuth.js";
+import { FailureRateLimiter } from "../src/auth/rateLimiter.js";
 import { MatchManager, type MatchEvent } from "../src/match/MatchManager.js";
 import { RoomManager, type Outcome } from "../src/room/RoomManager.js";
 import { FakeClock } from "./fakeClock.js";
@@ -29,9 +29,8 @@ const must = (r: Outcome): void => {
 };
 
 function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "meadow") {
-  const room = new RoomManager({
+  const room = new RoomManager({ roomId: "t", roomNumber: 1, roomName: "Teste",
     maxPlayers: 4,
-    adminAuth: new AdminAuth(PASSWORD, new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() })),
     reconnectGraceMs: 15_000,
     scheduler: noopScheduler,
   });
@@ -43,7 +42,6 @@ function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "mead
     const sid = `s${i}`;
     must(room.join(sid, { playerId: `acc-${i}`, nickname: nick }));
     if (i === 0) {
-      must(room.authenticateAdmin(sid, PASSWORD, "test-ip"));
       must(room.updateConfig(sid, { mode, mapId, windEnabled: true }));
     }
   });
@@ -222,9 +220,9 @@ describe("Gelo: disparo e congelamento de 2 turnos", () => {
     assert.ok(stateOf(ctx.match).notices.includes("Beto perdeu o 2º turno e descongelou!"));
     assert.equal(stateOf(ctx.match).activePlayerId, ana, "Ana ganha o 2º turno livre");
 
-    // Com a fórmula de atraso (+350 acumulado no congelado), Ana ainda pode jogar outras vezes
-    // até o atraso de Beto ser alcançado. O teste só garante que Beto volta a jogar sem travar.
-    passUntil(ctx.match, beto);
+    // 2º turno livre de Ana termina sem dano: Beto já não tem mais contador, então joga em seguida.
+    must(ctx.match.passTurn(ana));
+    assert.equal(stateOf(ctx.match).activePlayerId, beto, "Beto joga logo após o 2º turno de Ana, sem 3º turno para ela");
     assert.equal(playerOf(ctx.match, beto).frozenTurns, 0);
   });
 

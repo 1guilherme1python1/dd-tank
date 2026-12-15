@@ -65,7 +65,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemInfo> = {
   heal: {
     id: "heal",
     name: "Kit Médico",
-    description: "Recupera 30 HP. Não encerra o turno.",
+    description: "Recupera 75 HP. Não encerra o turno.",
     kind: "instant",
   },
   ice: {
@@ -109,7 +109,9 @@ export const COMBAT_BALANCE = {
 /** Ângulo (graus) de cada projétil do Tridente, em relação à mira. */
 export const TRIDENT_ANGLES = [-4, 0, 4] as const;
 
-export const HEAL_AMOUNT = 30;
+export const HEAL_AMOUNT = 75;
+/** Bônus de dano do POWER armado (tiro de potência), em porcentagem. Soma com os bônus de Power. */
+export const POWER_SHOT_BONUS_PERCENT = 80;
 export const MULTI_SHOT_DELAY_MS = 350;
 /** Raio (px) em volta do impacto do Gelo em que os inimigos ficam congelados. */
 export const ICE_FREEZE_RADIUS = 55;
@@ -153,13 +155,18 @@ export function combatPowerPercent(combat: readonly CombatItemId[]): number {
   return combat.reduce((sum, id) => sum + (COMBAT_POWER_PERCENT[id] ?? 0), 0);
 }
 
-/** Multiplicador de dano de cada projétil: (1 + Power) × fatores de compensação dos tiros múltiplos. */
-export function combatDamageMultiplier(combat: readonly CombatItemId[]): number {
+/**
+ * Multiplicador de dano de cada projétil. Todos os bônus de dano são somados sobre 1.0 (aditivo):
+ * Power das habilidades e o bônus do POWER armado. Só depois aplica os fatores de compensação dos
+ * tiros múltiplos, que reduzem o dano por projétil. Ex.: +50% e +20% = 1 + 0.5 + 0.2 = 1.7.
+ */
+export function combatDamageMultiplier(combat: readonly CombatItemId[], powerShot = false): number {
   let balance = 1;
   if (combat.includes("attack_plus_2")) balance *= COMBAT_BALANCE.attackPlus2;
   if (combat.includes("attack_plus_1")) balance *= COMBAT_BALANCE.attackPlus1;
   if (combat.includes("trident_x3")) balance *= COMBAT_BALANCE.trident;
-  return (1 + combatPowerPercent(combat) / 100) * balance;
+  const bonusPercent = combatPowerPercent(combat) + (powerShot ? POWER_SHOT_BONUS_PERCENT : 0);
+  return (1 + bonusPercent / 100) * balance;
 }
 
 /** Cargas novas de um jogador (cópia, para não compartilhar o objeto padrão). */

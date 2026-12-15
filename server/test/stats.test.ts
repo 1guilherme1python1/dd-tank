@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { GameMode, MatchEndedPayload, MatchPlayerStats, MatchWinner, TeamColor } from "@ddtank/shared";
+import type { GameMode, MatchPlayerStats, MatchResultData, MatchWinner, TeamColor } from "@ddtank/shared";
 import { InMemoryRepository } from "../src/db/inMemoryRepository.js";
 import { buildMatchRecord, saveFinishedMatch } from "../src/stats/recordMatch.js";
 
@@ -22,13 +22,13 @@ const stat = (
   ...over,
 });
 
-function ended(winner: MatchWinner, stats: MatchPlayerStats[], mvpPlayerId: string | null): MatchEndedPayload {
+function ended(winner: MatchWinner, stats: MatchPlayerStats[], mvpPlayerId: string | null): MatchResultData {
   return { winner, players: [], stats, mvpPlayerId };
 }
 
 const finishedAt = new Date("2026-06-01T12:00:00Z");
 
-function input(matchId: string, mode: GameMode, ev: MatchEndedPayload) {
+function input(matchId: string, mode: GameMode, ev: MatchResultData) {
   return { matchId, mode, mapId: "meadow" as const, turnsCount: 7, finishedAt, ended: ev };
 }
 
@@ -46,6 +46,8 @@ async function seededRepo(): Promise<InMemoryRepository> {
       displayName: name,
       passwordHash: "hash",
       createdAt: finishedAt.toISOString(),
+      xp: 0,
+      level: 1,
     });
   }
   return repo;
@@ -115,8 +117,8 @@ describe("gravação e placar", () => {
       stat("u-beto", "Beto", null),
     ], "u-ana");
 
-    assert.equal(await saveFinishedMatch(repo, input("dup", "ffa", ev)), true);
-    assert.equal(await saveFinishedMatch(repo, input("dup", "ffa", ev)), false);
+    assert.equal((await saveFinishedMatch(repo, input("dup", "ffa", ev))).saved, true);
+    assert.equal((await saveFinishedMatch(repo, input("dup", "ffa", ev))).saved, false);
 
     const ana = await repo.profileStats("u-ana");
     assert.equal(ana?.matchesPlayed, 1);

@@ -2,10 +2,11 @@ import type { AvatarId } from "./avatars.js";
 import type { CombatItemId, ItemId, ModifierItemId, TacticalItemId } from "./items.js";
 import type { MapId, TeamColor } from "./room.js";
 import type { Crater } from "./terrain.js";
+import type { MatchProgressEntry } from "./progression.js";
 
 export type Facing = "left" | "right";
 
-export const DEFAULT_MAX_HP = 100;
+export const DEFAULT_MAX_HP = 250;
 
 /** Ângulo padrão do canhão, em graus, relativo à direção que o personagem olha (positivo = para cima). */
 export const DEFAULT_AIM_ANGLE = 45;
@@ -76,6 +77,9 @@ export const MAP_WIND_LIMITS: Record<MapId, number> = {
   meadow: 3.5,
   canyon: 4.5,
   islands: 6.0,
+  fortress: 4.0,
+  skyruins: 5.5,
+  volcano: 5.0,
 };
 
 /**
@@ -114,7 +118,6 @@ export const MOVE_MIN_INTERVAL_MS = 35;
 
 /** Power (super ataque estilo POW): carga máxima, multiplicadores e tamanho da munição. */
 export const POWER_MAX_CHARGES = 6;
-export const POWER_DAMAGE_MULTIPLIER = 1.8;
 export const POWER_CRATER_MULTIPLIER = 1.5;
 export const POWER_SPLASH_MULTIPLIER = 1.35;
 export const POWER_PROJECTILE_SCALE = 1.5;
@@ -264,12 +267,18 @@ export interface MatchTurnChangedPayload {
   players: MatchPlayerState[];
 }
 
-/** Fim da partida, com placar e MVP. */
-export interface MatchEndedPayload {
+/** Resultado da partida como a simulação o conhece: placar e MVP, antes de gravar. */
+export interface MatchResultData {
   winner: MatchWinner;
   players: MatchPlayerState[];
   stats: MatchPlayerStats[];
   mvpPlayerId: string | null;
+}
+
+/** Fim da partida enviado aos clientes: o resultado mais o XP ganho e a mudança de nível de cada jogador. */
+export interface MatchEndedPayload extends MatchResultData {
+  /** Vazio quando a partida não foi gravada (sem banco ou conta). */
+  progression: MatchProgressEntry[];
 }
 
 /** Ponto da trajetória do projétil. t em segundos desde o disparo. */

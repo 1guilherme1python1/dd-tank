@@ -8,7 +8,7 @@ import {
   type MatchPlayerState,
   type MatchState,
 } from "@ddtank/shared";
-import { AdminAuth, FailureRateLimiter } from "../src/auth/adminAuth.js";
+import { FailureRateLimiter } from "../src/auth/rateLimiter.js";
 import { MatchManager } from "../src/match/MatchManager.js";
 import { RoomManager, type Outcome } from "../src/room/RoomManager.js";
 import { FakeClock } from "./fakeClock.js";
@@ -27,9 +27,8 @@ function setup(
   nicknames: string[],
   opts: { mapId?: MapId; mode?: GameMode; random?: () => number } = {},
 ) {
-  const room = new RoomManager({
+  const room = new RoomManager({ roomId: "t", roomNumber: 1, roomName: "Teste",
     maxPlayers: 4,
-    adminAuth: new AdminAuth(PASSWORD, new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() })),
     reconnectGraceMs: 15_000,
     scheduler: { setTimeout: () => 0, clearTimeout: () => {} },
   });
@@ -39,7 +38,6 @@ function setup(
     const sid = `s${i}`;
     assert.ok(room.join(sid, { playerId: `acc-${i}`, nickname: nick }).ok);
     if (i === 0) {
-      assert.ok(room.authenticateAdmin(sid, PASSWORD, "ip").ok);
       assert.ok(
         room.updateConfig(sid, { mode: opts.mode ?? "2v2", mapId: opts.mapId ?? "meadow", windEnabled: true }).ok,
       );
@@ -99,7 +97,7 @@ describe("energia compartilhada entre movimento e itens", () => {
     setEnergy(match, ana, 50);
     must(match.toggleOrUseItem(ana, "heal"));
     assert.equal(playerOf(match, ana).moveEnergy, 0);
-    assert.equal(playerOf(match, ana).hp, 80);
+    assert.equal(playerOf(match, ana).hp, 125, "50 de HP + 75 de cura");
   });
 });
 

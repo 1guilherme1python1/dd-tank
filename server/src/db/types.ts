@@ -4,6 +4,7 @@ import type {
   MapId,
   MatchHistoryEntry,
   MatchOutcome,
+  MatchProgressEntry,
   MatchWinnerType,
   AvatarId,
   PlayerProfileStats,
@@ -35,7 +36,12 @@ export interface MatchParticipantRecord {
   itemsUsed: number;
   survived: boolean;
   isMvp: boolean;
+  /** XP desta partida (calculateMatchXpReward). Somado ao XP da conta na mesma transação. */
+  xpEarned: number;
 }
+
+/** Resultado de saveMatch: já gravada (nada mudou) ou gravada agora, com o progresso de cada jogador. */
+export type MatchSaveResult = { saved: false } | { saved: true; progression: MatchProgressEntry[] };
 
 /** Partida finalizada pronta para gravar em uma única transação. */
 export interface MatchRecord {
@@ -58,6 +64,8 @@ export interface PlayerTotals {
   userId: string;
   username: string;
   displayName: string;
+  xp: number;
+  level: number;
   matchesPlayed: number;
   wins: number;
   losses: number;
@@ -93,8 +101,11 @@ export interface AppRepository {
   /** Usuário da sessão, só se a sessão existir e não tiver expirado em `now`. */
   findSessionUser(tokenHash: string, now: Date): Promise<AuthUser | null>;
   deleteSession(tokenHash: string): Promise<void>;
-  /** Grava partida e participantes numa transação. false se essa partida já estava gravada. */
-  saveMatch(record: MatchRecord): Promise<boolean>;
+  /**
+   * Grava partida, participantes e XP dos jogadores numa transação. `saved: false` se essa partida já
+   * estava gravada: nada é somado de novo.
+   */
+  saveMatch(record: MatchRecord): Promise<MatchSaveResult>;
   profileStats(userId: string): Promise<PlayerProfileStats | null>;
   leaderboard(limit: number): Promise<PlayerProfileStats[]>;
   /** Partidas mais recentes primeiro. Com userId, só as partidas em que essa conta jogou. */

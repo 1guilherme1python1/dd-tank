@@ -7,6 +7,7 @@ import {
   type ItemId,
   type MatchCraterPayload,
   type MatchEndedPayload,
+  type MatchProgressEntry,
   type MatchPlayerUpdatedPayload,
   type MatchShotFiredPayload,
   type MatchState,
@@ -27,6 +28,8 @@ export interface MatchSnapshot {
   clockOffset: number;
   /** Último tiro da partida, de qualquer jogador (vem do servidor). A arena só usa o próprio. */
   lastShot?: { shooterId: string; power: number } | null;
+  /** XP ganho e mudança de nível de cada jogador, depois que o fim de partida é gravado. */
+  progression?: MatchProgressEntry[];
 }
 
 /** Ações do jogador. Retornam a mensagem de erro do servidor, ou null se aceitas. */
@@ -178,11 +181,15 @@ export function useMatchState() {
       );
     };
 
-    const onEnded = ({ winner, players, stats, mvpPlayerId }: MatchEndedPayload) => {
+    const onEnded = ({ winner, players, stats, mvpPlayerId, progression }: MatchEndedPayload) => {
       effects.flush();
       setSnapshot((prev) =>
         prev
-          ? { ...prev, state: { ...prev.state, turnPhase: "ENDED", winner, players, stats, mvpPlayerId } }
+          ? {
+              ...prev,
+              progression,
+              state: { ...prev.state, turnPhase: "ENDED", winner, players, stats, mvpPlayerId },
+            }
           : prev,
       );
     };

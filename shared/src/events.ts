@@ -1,4 +1,4 @@
-import type { MatchConfig, RoomState, TeamColor } from "./room.js";
+import type { GameMode, MatchConfig, RoomState, RoomSummary, TeamColor } from "./room.js";
 import type {
   DebugCraterPayload,
   MatchAimPayload,
@@ -23,14 +23,20 @@ export const SOCKET_EVENTS = {
   SERVER_HELLO: "server:hello",
   CLIENT_PING: "client:ping",
 
+  // Hub de salas (client -> server, com ack; hub:rooms é server -> client)
+  HUB_SUBSCRIBE: "hub:subscribe",
+  HUB_UNSUBSCRIBE: "hub:unsubscribe",
+  HUB_CREATE_ROOM: "hub:createRoom",
+  HUB_ROOMS: "hub:rooms",
+
   // Lobby (client -> server)
   LOBBY_JOIN: "lobby:join",
   LOBBY_LEAVE: "lobby:leave",
   LOBBY_SET_READY: "lobby:setReady",
   LOBBY_SELECT_TEAM: "lobby:selectTeam",
+  LOBBY_QUICK_CHAT: "lobby:quickChat",
 
-  // Admin (client -> server)
-  ADMIN_AUTH: "admin:auth",
+  // Dono da sala (client -> server). Quem cria a sala é o dono; não há senha.
   ADMIN_UPDATE_CONFIG: "admin:updateConfig",
   ADMIN_MOVE_PLAYER_TEAM: "admin:movePlayerTeam",
   ADMIN_KICK_PLAYER: "admin:kickPlayer",
@@ -41,6 +47,7 @@ export const SOCKET_EVENTS = {
   // Estado (server -> client)
   ROOM_STATE: "room:state",
   ROOM_KICKED: "room:kicked",
+  LOBBY_QUICK_CHAT_BUBBLE: "lobby:quickChatBubble",
 
   // Partida (server -> client)
   MATCH_STATE: "match:state",
@@ -71,14 +78,43 @@ export interface AckResponse {
   error?: string;
 }
 
-/** Entrada no Salão: só com uma conta válida (token de /api/auth/login ou /register). */
+/** Entrada em uma sala: só com uma conta válida (token de /api/auth/login ou /register). */
 export interface JoinPayload {
   authToken: string;
+  roomId: string;
 }
 
 export interface JoinAckResponse extends AckResponse {
   /** Igual ao id da conta: a mesma conta sempre ocupa a mesma vaga. */
   playerId?: string;
+  roomId?: string;
+}
+
+/** Criação de sala: quem cria entra como dono. Nome opcional (até 24 caracteres). */
+export interface CreateRoomPayload {
+  authToken: string;
+  name?: string;
+  mode?: GameMode;
+}
+
+export interface CreateRoomAckResponse extends AckResponse {
+  roomId?: string;
+  playerId?: string;
+}
+
+export interface HubSubscribeAckResponse extends AckResponse {
+  rooms?: RoomSummary[];
+}
+
+/** Fala rápida escolhida na sala (id do catálogo QUICK_CHAT_PHRASES). */
+export interface QuickChatPayload {
+  phraseId: string;
+}
+
+/** Balão de fala retransmitido para a sala: quem falou e o texto já validado. */
+export interface QuickChatBubblePayload {
+  playerId: string;
+  text: string;
 }
 
 export interface SetReadyPayload {
@@ -87,10 +123,6 @@ export interface SetReadyPayload {
 
 export interface SelectTeamPayload {
   team: TeamColor;
-}
-
-export interface AdminAuthPayload {
-  password: string;
 }
 
 export type UpdateConfigPayload = Partial<MatchConfig>;
@@ -128,8 +160,10 @@ export interface PingResponse {
 /** Eventos emitidos pelo servidor para o cliente. */
 export interface ServerToClientEvents {
   [SOCKET_EVENTS.SERVER_HELLO]: (payload: ServerHelloPayload) => void;
+  [SOCKET_EVENTS.HUB_ROOMS]: (rooms: RoomSummary[]) => void;
   [SOCKET_EVENTS.ROOM_STATE]: (state: RoomState) => void;
   [SOCKET_EVENTS.ROOM_KICKED]: (payload: KickedPayload) => void;
+  [SOCKET_EVENTS.LOBBY_QUICK_CHAT_BUBBLE]: (payload: QuickChatBubblePayload) => void;
   [SOCKET_EVENTS.MATCH_STATE]: (state: MatchState) => void;
   [SOCKET_EVENTS.MATCH_CRATER]: (payload: MatchCraterPayload) => void;
   [SOCKET_EVENTS.MATCH_PLAYER_UPDATED]: (payload: MatchPlayerUpdatedPayload) => void;
@@ -143,12 +177,16 @@ export interface ServerToClientEvents {
 export interface ClientToServerEvents {
   [SOCKET_EVENTS.CLIENT_PING]: (ack: (response: PingResponse) => void) => void;
 
+  [SOCKET_EVENTS.HUB_SUBSCRIBE]: (ack: (res: HubSubscribeAckResponse) => void) => void;
+  [SOCKET_EVENTS.HUB_UNSUBSCRIBE]: (ack: (res: AckResponse) => void) => void;
+  [SOCKET_EVENTS.HUB_CREATE_ROOM]: (payload: CreateRoomPayload, ack: (res: CreateRoomAckResponse) => void) => void;
+
   [SOCKET_EVENTS.LOBBY_JOIN]: (payload: JoinPayload, ack: (res: JoinAckResponse) => void) => void;
   [SOCKET_EVENTS.LOBBY_LEAVE]: (ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.LOBBY_SET_READY]: (payload: SetReadyPayload, ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.LOBBY_SELECT_TEAM]: (payload: SelectTeamPayload, ack: (res: AckResponse) => void) => void;
+  [SOCKET_EVENTS.LOBBY_QUICK_CHAT]: (payload: QuickChatPayload, ack: (res: AckResponse) => void) => void;
 
-  [SOCKET_EVENTS.ADMIN_AUTH]: (payload: AdminAuthPayload, ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.ADMIN_UPDATE_CONFIG]: (payload: UpdateConfigPayload, ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.ADMIN_MOVE_PLAYER_TEAM]: (payload: MovePlayerTeamPayload, ack: (res: AckResponse) => void) => void;
   [SOCKET_EVENTS.ADMIN_KICK_PLAYER]: (payload: KickPlayerPayload, ack: (res: AckResponse) => void) => void;

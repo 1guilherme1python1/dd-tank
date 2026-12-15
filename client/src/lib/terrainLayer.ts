@@ -24,6 +24,9 @@ const PALETTES: Record<MapId, Palette> = {
   meadow: { top: [96, 170, 64], sub: [126, 86, 50], deep: [78, 52, 30], charred: "#2a1d10" },
   canyon: { top: [206, 144, 96], sub: [158, 98, 64], deep: [104, 60, 40], charred: "#2b1608" },
   islands: { top: [122, 146, 98], sub: [98, 102, 114], deep: [58, 60, 70], charred: "#1d1f26" },
+  fortress: { top: [132, 128, 118], sub: [96, 92, 88], deep: [58, 56, 60], charred: "#1d1c1f" },
+  skyruins: { top: [120, 150, 140], sub: [88, 110, 118], deep: [52, 64, 80], charred: "#1a2230" },
+  volcano: { top: [78, 70, 72], sub: [60, 52, 54], deep: [34, 28, 30], charred: "#0c0a0a" },
 };
 
 const TOP_DEPTH = 14;
@@ -159,10 +162,12 @@ function paintGrass(ctx: CanvasRenderingContext2D, mask: Uint8Array): void {
 function paintBase(layer: TerrainLayer, assets: PixelAssets): void {
   layer.mask = generateTerrainMask(layer.mapId);
   layer.ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-  const pixel = layer.mapId === "meadow" && assets.dirtTile !== null;
-  if (pixel && assets.dirtTile) {
-    layer.ctx.putImageData(paintPixelTerrain(layer.mask, assets.dirtTile), 0, 0);
-    paintGrass(layer.ctx, layer.mask);
+  const tile = layer.mapId === "meadow" ? assets.dirtTile : (assets.mapTiles[layer.mapId] ?? null);
+  const pixel = tile !== null;
+  if (tile) {
+    layer.ctx.putImageData(paintPixelTerrain(layer.mask, tile), 0, 0);
+    // A faixa de grama é exclusiva do Campo Verde.
+    if (layer.mapId === "meadow") paintGrass(layer.ctx, layer.mask);
   } else {
     layer.ctx.putImageData(paintTerrain(layer.mask, PALETTES[layer.mapId]), 0, 0);
   }
@@ -208,7 +213,7 @@ export function syncTerrainLayer(layer: TerrainLayer, assets: PixelAssets): void
 /** Borda chamuscada em blocos 4×4, irregular, só sobre o terreno que já existe (source-atop). */
 function paintCharredBlocks(ctx: CanvasRenderingContext2D, crater: Crater): void {
   const { x, y, radius } = crater;
-  const reach = radius + 12;
+  const reach = radius + 6;
   const x0 = Math.floor((x - reach) / PIXEL) * PIXEL;
   const y0 = Math.floor((y - reach) / PIXEL) * PIXEL;
   ctx.save();
@@ -245,7 +250,8 @@ function applyCraterVisual(layer: TerrainLayer, crater: Crater): void {
   // Borda: desenhada só sobre o terreno que já existe.
   ctx.globalCompositeOperation = "source-atop";
   ctx.strokeStyle = PALETTES[layer.mapId].charred;
-  ctx.lineWidth = 5;
+  // Traço proporcional ao raio: uma cratera pequena não ganha borda escura grossa demais.
+  ctx.lineWidth = Math.max(2, Math.min(5, radius * 0.12));
   ctx.beginPath();
   ctx.arc(x, y, radius + 1, 0, Math.PI * 2);
   ctx.stroke();

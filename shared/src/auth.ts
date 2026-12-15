@@ -34,12 +34,19 @@ export interface AuthUser {
   avatarId: AvatarId;
   /** ISO 8601. */
   createdAt: string;
+  /** XP total acumulado. Começa em 0. */
+  xp: number;
+  /** Nível derivado do XP (computeLevelProgress). Começa em 1. */
+  level: number;
 }
 
 export interface PlayerProfileStats {
   userId: string;
   username: string;
   displayName: string;
+  /** XP total acumulado e nível da conta. */
+  xp: number;
+  level: number;
   matchesPlayed: number;
   wins: number;
   losses: number;
@@ -64,6 +71,8 @@ export interface MatchHistoryParticipant {
   damageDealt: number;
   kills: number;
   isMvp: boolean;
+  /** XP ganho nesta partida. */
+  xpEarned: number;
 }
 
 export interface MatchHistoryEntry {

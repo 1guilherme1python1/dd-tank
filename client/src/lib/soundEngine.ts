@@ -436,6 +436,21 @@ export function playFallAbyss(): void {
   play((g, t) => tone(g, t, { type: "triangle", dur: 0.6, hz: 800, to: 200, gain: 0.18 }));
 }
 
+/** Pop curto de balão de fala: um estalo agudo que cai. */
+export function playQuickChatPop(): void {
+  play((g, t) => tone(g, t, { type: "sine", dur: 0.12, hz: 980, to: 520, gain: 0.12 }));
+}
+
+/** Arpejo curto de conquista: sobe uma quinta e termina no agudo. */
+export function playLevelUp(): void {
+  play((g, t) => {
+    [523.3, 659.3, 784.0, 1046.5].forEach((hz, i) =>
+      tone(g, t, { type: "square", at: i * 0.09, dur: 0.16, hz, gain: 0.07 }),
+    );
+    tone(g, t, { type: "triangle", at: 0.36, dur: 0.4, hz: 1046.5, gain: 0.09 });
+  });
+}
+
 export function playMatchEnd(outcome: MatchOutcome): void {
   play((g, t) => {
     if (outcome === "win") {

@@ -9,6 +9,7 @@ import {
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
   USERNAME_PATTERN,
+  START_LEVEL,
   isAvatarId,
   type AuthSessionResponse,
   type AuthUser,
@@ -17,7 +18,7 @@ import {
 import type { AppRepository } from "../db/types.js";
 import { UsernameTakenError } from "../db/types.js";
 import { validateNickname } from "../room/validation.js";
-import { FailureRateLimiter } from "./adminAuth.js";
+import { FailureRateLimiter } from "./rateLimiter.js";
 
 const scryptAsync = promisify(scryptCallback) as (
   password: string,
@@ -160,6 +161,8 @@ export class AccountService {
       avatarId: avatar.value,
       passwordHash: await hashPassword(password.value),
       createdAt: this.now().toISOString(),
+      xp: 0,
+      level: START_LEVEL,
     };
     try {
       await this.repo.createUser(user);

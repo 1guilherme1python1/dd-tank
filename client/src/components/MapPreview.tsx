@@ -1,30 +1,44 @@
 import { useEffect, useRef } from "react";
 import { WORLD_HEIGHT, WORLD_WIDTH, generateTerrainMask, type MapId } from "@ddtank/shared";
 import { SKY } from "../lib/arenaRenderer";
+import { usePixelAssets } from "../lib/pixelAssets";
 
 const GROUND: Record<MapId, string> = {
   meadow: "rgb(96,170,64)",
   canyon: "rgb(206,144,96)",
   islands: "rgb(122,146,98)",
+  fortress: "rgb(132,128,118)",
+  skyruins: "rgb(120,150,140)",
+  volcano: "rgb(78,70,72)",
 };
 
 const PREVIEW_W = 320;
 const PREVIEW_H = 180;
 
-/** Miniatura real do mapa: mesma máscara do servidor, pintada sobre o céu temático. */
+/**
+ * Miniatura real do mapa: mesma máscara do servidor, pintada sobre o fundo pixel art do mapa (quando carregou)
+ * ou sobre o céu temático.
+ */
 export default function MapPreview({ mapId }: { mapId: MapId }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const assets = usePixelAssets();
+  const bg = mapId === "meadow" ? assets.meadowBg : (assets.mapBgs[mapId] ?? null);
 
   useEffect(() => {
     const ctx = ref.current?.getContext("2d");
     if (!ctx) return;
 
-    const [top, bottom] = SKY[mapId];
-    const sky = ctx.createLinearGradient(0, 0, 0, PREVIEW_H);
-    sky.addColorStop(0, top);
-    sky.addColorStop(1, bottom);
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
+    if (bg) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(bg, 0, 0, PREVIEW_W, PREVIEW_H);
+    } else {
+      const [top, bottom] = SKY[mapId];
+      const sky = ctx.createLinearGradient(0, 0, 0, PREVIEW_H);
+      sky.addColorStop(0, top);
+      sky.addColorStop(1, bottom);
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
+    }
 
     // Terreno: amostra a máscara lógica e desenha faixas verticais contínuas.
     const mask = generateTerrainMask(mapId);
@@ -42,7 +56,7 @@ export default function MapPreview({ mapId }: { mapId: MapId }) {
         }
       }
     }
-  }, [mapId]);
+  }, [mapId, bg]);
 
   return (
     <canvas

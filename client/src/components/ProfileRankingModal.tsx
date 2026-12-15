@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   AVAILABLE_MAPS,
+  computeLevelProgress,
   type AuthUser,
   type AvatarId,
   type MatchHistoryEntry,
@@ -11,6 +12,7 @@ import { authApi, ApiError } from "../lib/authApi";
 import type { StoredAccount } from "../lib/session";
 import AvatarPicker from "./AvatarPicker";
 import PixelPortrait from "./PixelPortrait";
+import { LevelBadge, XpBar } from "./LevelProgress";
 import { GameButton, GoldFrame, Plaque } from "./gameTheme";
 
 type Tab = "profile" | "ranking" | "history";
@@ -134,6 +136,7 @@ function ProfileTab({
   if (!data) return <p className="font-semibold text-[#5b3a1f]">Carregando perfil...</p>;
 
   const s = data.stats;
+  const levelProgress = computeLevelProgress(s.xp);
   const cards: [string, string | number][] = [
     ["Vitórias", s.wins],
     ["Derrotas", s.losses],
@@ -158,6 +161,19 @@ function ProfileTab({
           </div>
           {saveError && <p className="text-sm font-bold text-rose-700">{saveError}</p>}
         </div>
+      </div>
+      <div className="flex flex-col gap-2 rounded-lg border-2 border-[#8a5a2b] bg-[#fffaf0] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <p className="pixel-label text-[13px] uppercase tracking-wider text-[#8a5a2b]">Nível</p>
+            <LevelBadge level={levelProgress.level} />
+          </div>
+          <p className="text-xs font-bold text-[#5b3a1f]">XP total: {s.xp}</p>
+        </div>
+        <XpBar currentXp={levelProgress.currentLevelXp} nextXp={levelProgress.nextLevelXp} />
+        <p className="text-xs font-semibold text-[#5b3a1f]">
+          {levelProgress.currentLevelXp} / {levelProgress.nextLevelXp} XP para o nível {levelProgress.level + 1}
+        </p>
       </div>
       {s.matchesPlayed === 0 && (
         <p className="text-sm font-semibold text-[#5b3a1f]">Nenhuma partida ainda. Entre no Salão e comece a jogar!</p>
@@ -189,6 +205,7 @@ function RankingTab({ selfId }: { selfId: string }) {
         <tr className="border-b-2 border-[#8a5a2b] text-left text-xs uppercase tracking-wider text-[#8a5a2b]">
           <th className="py-2">#</th>
           <th>Jogador</th>
+          <th className="text-right">Nível</th>
           <th className="text-right">Vitórias</th>
           <th className="text-right">Abates</th>
           <th className="text-right">Dano</th>
@@ -209,6 +226,7 @@ function RankingTab({ selfId }: { selfId: string }) {
               <td>
                 {p.displayName} <span className="text-xs text-[#8a5a2b]">@{p.username}</span>
               </td>
+              <td className="text-right">NV. {p.level}</td>
               <td className="text-right">{p.wins}</td>
               <td className="text-right">{p.totalKills}</td>
               <td className="text-right">{p.totalDamage}</td>
@@ -268,7 +286,8 @@ function MatchRow({ match, selfId }: { match: MatchHistoryEntry; selfId: string 
         {match.participants.map((p) => (
           <li key={p.userId}>
             {p.nickname}
-            {p.isMvp ? " ⭐" : ""}: {p.damageDealt} de dano, {p.kills} abates
+            {p.isMvp ? " ⭐" : ""}: {p.damageDealt} de dano, {p.kills} abates ·{" "}
+            <span className="text-emerald-800">+{p.xpEarned} XP</span>
           </li>
         ))}
       </ul>

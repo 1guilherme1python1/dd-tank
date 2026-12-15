@@ -13,6 +13,8 @@ export function toProfileStats(t: PlayerTotals): PlayerProfileStats {
     userId: t.userId,
     username: t.username,
     displayName: t.displayName,
+    xp: t.xp,
+    level: t.level,
     matchesPlayed: t.matchesPlayed,
     wins: t.wins,
     losses: t.losses,
@@ -25,10 +27,12 @@ export function toProfileStats(t: PlayerTotals): PlayerProfileStats {
   };
 }
 
-/** Ranking: vitórias, depois abates, depois dano. Empate restante por id (ordem estável). */
+/** Ranking: vitórias, nível, XP, abates, dano. Empate restante por id (ordem estável). */
 export function compareLeaderboard(a: PlayerProfileStats, b: PlayerProfileStats): number {
   return (
     b.wins - a.wins ||
+    b.level - a.level ||
+    b.xp - a.xp ||
     b.totalKills - a.totalKills ||
     b.totalDamage - a.totalDamage ||
     a.userId.localeCompare(b.userId)
@@ -66,6 +70,7 @@ export function toHistoryEntry(record: MatchRecord): MatchHistoryEntry {
       damageDealt: p.damageDealt,
       kills: p.kills,
       isMvp: p.isMvp,
+      xpEarned: p.xpEarned,
     })),
   };
 }

@@ -8,7 +8,7 @@ import {
   stepPlayerHorizontal,
   type Facing,
 } from "@ddtank/shared";
-import { AdminAuth, FailureRateLimiter } from "../src/auth/adminAuth.js";
+import { FailureRateLimiter } from "../src/auth/rateLimiter.js";
 import { MatchManager } from "../src/match/MatchManager.js";
 import { RoomManager, type Outcome } from "../src/room/RoomManager.js";
 import { FakeClock } from "./fakeClock.js";
@@ -76,9 +76,8 @@ describe("caminhada: sair de uma cratera pela rampa", () => {
 
 /** Partida de duas pessoas, com a vez de Ana e o chão do mapa de teste. */
 function setup() {
-  const room = new RoomManager({
+  const room = new RoomManager({ roomId: "t", roomNumber: 1, roomName: "Teste",
     maxPlayers: 4,
-    adminAuth: new AdminAuth("pw", new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() })),
     reconnectGraceMs: 15_000,
     scheduler: { setTimeout: () => 0, clearTimeout: () => {} },
   });
@@ -88,7 +87,6 @@ function setup() {
     const sid = `s${i}`;
     assert.ok(room.join(sid, { playerId: `acc-${i}`, nickname: nick }).ok);
     if (i === 0) {
-      assert.ok(room.authenticateAdmin(sid, "pw", "ip").ok);
       assert.ok(room.updateConfig(sid, { mode: "2v2", mapId: "meadow" }).ok);
     }
   }

@@ -1,9 +1,17 @@
-import type { AuthUser, AvatarId, MatchHistoryEntry, PlayerProfileStats } from "@ddtank/shared";
+import {
+  computeLevelProgress,
+  type AuthUser,
+  type AvatarId,
+  type MatchHistoryEntry,
+  type MatchProgressEntry,
+  type PlayerProfileStats,
+} from "@ddtank/shared";
 import { compareLeaderboard, toHistoryEntry, toProfileStats } from "./derive.js";
 import {
   UsernameTakenError,
   type AppRepository,
   type MatchRecord,
+  type MatchSaveResult,
   type PlayerTotals,
   type SessionRecord,
   type UserRecord,
@@ -15,6 +23,8 @@ const toAuthUser = (u: UserRecord): AuthUser => ({
   displayName: u.displayName,
   avatarId: u.avatarId,
   createdAt: u.createdAt,
+  xp: u.xp,
+  level: u.level,
 });
 
 /**
@@ -68,10 +78,27 @@ export class InMemoryRepository implements AppRepository {
     this.sessions.delete(tokenHash);
   }
 
-  async saveMatch(record: MatchRecord): Promise<boolean> {
-    if (this.matches.has(record.id)) return false;
+  async saveMatch(record: MatchRecord): Promise<MatchSaveResult> {
+    if (this.matches.has(record.id)) return { saved: false };
     this.matches.set(record.id, structuredClone(record));
-    return true;
+    const progression: MatchProgressEntry[] = [];
+    for (const p of record.participants) {
+      const user = this.users.get(p.userId);
+      if (!user) throw new Error(`Usuário ${p.userId} não encontrado ao somar XP.`);
+      const previousXp = user.xp;
+      user.xp = previousXp + p.xpEarned;
+      const previousLevel = computeLevelProgress(previousXp).level;
+      user.level = computeLevelProgress(user.xp).level;
+      progression.push({
+        playerId: p.userId,
+        xpEarned: p.xpEarned,
+        previousXp,
+        newXp: user.xp,
+        previousLevel,
+        newLevel: user.level,
+      });
+    }
+    return { saved: true, progression };
   }
 
   private totalsFor(userId: string): PlayerTotals | null {
@@ -81,6 +108,8 @@ export class InMemoryRepository implements AppRepository {
       userId,
       username: user.username,
       displayName: user.displayName,
+      xp: user.xp,
+      level: user.level,
       matchesPlayed: 0,
       wins: 0,
       losses: 0,

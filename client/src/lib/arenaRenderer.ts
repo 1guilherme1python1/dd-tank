@@ -174,6 +174,9 @@ export const SKY: Record<MapId, [string, string]> = {
   meadow: ["#7dd3fc", "#e0f2fe"],
   canyon: ["#f97316", "#fde68a"],
   islands: ["#1e3a8a", "#38bdf8"],
+  fortress: ["#64748b", "#cbd5e1"],
+  skyruins: ["#0f766e", "#99f6e4"],
+  volcano: ["#7f1d1d", "#fb923c"],
 };
 
 /** Nuvens fixas (mesma posição em todos os mapas). */
@@ -221,9 +224,10 @@ function pixelDisc(
 }
 
 function drawSky(ctx: CanvasRenderingContext2D, mapId: MapId, assets: PixelAssets): void {
-  if (mapId === "meadow" && assets.meadowBg) {
+  const mapBg = mapId === "meadow" ? assets.meadowBg : (assets.mapBgs[mapId] ?? null);
+  if (mapBg) {
     // Fundo pintado à mão, com as nuvens já desenhadas nele: ocupa o quadro inteiro, sem nuvens procedurais por cima.
-    ctx.drawImage(assets.meadowBg, 0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+    ctx.drawImage(mapBg, 0, 0, WORLD_WIDTH, WORLD_HEIGHT);
     return;
   }
 

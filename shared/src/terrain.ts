@@ -67,6 +67,29 @@ function islandsSolid(x: number, y: number): boolean {
   });
 }
 
+/** Fortaleza: plataformas laterais, muralha central e uma plataforma flutuante sobre ela. */
+function fortressSolid(x: number, y: number): boolean {
+  if (y >= 540 && ((x >= 110 && x <= 560) || (x >= 1040 && x <= 1490))) return true;
+  if (y >= 350 && x >= 735 && x <= 865) return true;
+  return y >= 215 && y <= 248 && x >= 700 && x <= 900;
+}
+
+/** Ruínas Celestes: ilhas flutuantes em camadas, sem chão contínuo na base. */
+function skyruinsSolid(x: number, y: number): boolean {
+  if (y >= 520 && y <= 610 && ((x >= 100 && x <= 470) || (x >= 1130 && x <= 1500))) return true;
+  if (y >= 620 && y <= 685 && ((x >= 490 && x <= 650) || (x >= 950 && x <= 1110))) return true;
+  return y >= 335 && y <= 410 && x >= 690 && x <= 910;
+}
+
+/** Caldeira Vulcânica: vale de basalto no centro, bordas altas e dois pilares que sobem do vale. */
+function volcanoSolid(x: number, y: number): boolean {
+  if (x >= 560 && x <= 1040) {
+    if (y >= 660) return true;
+    return y >= 370 && ((x >= 675 && x <= 735) || (x >= 865 && x <= 925));
+  }
+  return y >= 480;
+}
+
 function isSolidInMap(mapId: MapId, x: number, y: number): boolean {
   switch (mapId) {
     case "meadow":
@@ -75,6 +98,12 @@ function isSolidInMap(mapId: MapId, x: number, y: number): boolean {
       return canyonSolid(x, y);
     case "islands":
       return islandsSolid(x, y);
+    case "fortress":
+      return fortressSolid(x, y);
+    case "skyruins":
+      return skyruinsSolid(x, y);
+    case "volcano":
+      return volcanoSolid(x, y);
     default:
       return false;
   }

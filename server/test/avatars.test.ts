@@ -5,7 +5,7 @@ import { after, before, describe, it } from "node:test";
 import express from "express";
 import { AVATAR_IDS, AVATAR_OPTIONS, DEFAULT_AVATAR_ID, type AuthUser, type MatchPlayerState } from "@ddtank/shared";
 import { AccountService } from "../src/auth/accounts.js";
-import { FailureRateLimiter, AdminAuth } from "../src/auth/adminAuth.js";
+import { FailureRateLimiter } from "../src/auth/rateLimiter.js";
 import { InMemoryRepository } from "../src/db/inMemoryRepository.js";
 import { MIGRATION_STATEMENTS } from "../src/db/migrations.js";
 import { createApiRouter } from "../src/http/apiRoutes.js";
@@ -177,9 +177,8 @@ function must<T extends { token: string }>(result: { ok: true; value: T } | { ok
 
 describe("avatar na sala e na partida", () => {
   function setup(identities: { nickname: string; avatarId?: "pink" | "cool" }[]) {
-    const room = new RoomManager({
+    const room = new RoomManager({ roomId: "t", roomNumber: 1, roomName: "Teste",
       maxPlayers: 4,
-      adminAuth: new AdminAuth(PASSWORD, new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() })),
       reconnectGraceMs: 15_000,
       scheduler: noopScheduler,
     });
@@ -190,7 +189,6 @@ describe("avatar na sala e na partida", () => {
       const joined = room.join(socketId, { playerId: `acc-${i}`, nickname: id.nickname, avatarId: id.avatarId });
       assert.ok(joined.ok);
       if (i === 0) {
-        assert.ok(room.authenticateAdmin(socketId, PASSWORD, "ip").ok);
         assert.ok(room.updateConfig(socketId, { mode: "2v2", mapId: "meadow" }).ok);
       }
     });
@@ -218,9 +216,8 @@ describe("avatar na sala e na partida", () => {
   });
 
   it("sem avatar informado na entrada, o jogador usa o padrão 'red'", () => {
-    const room = new RoomManager({
+    const room = new RoomManager({ roomId: "t", roomNumber: 1, roomName: "Teste",
       maxPlayers: 4,
-      adminAuth: new AdminAuth(PASSWORD, new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() })),
       reconnectGraceMs: 15_000,
       scheduler: noopScheduler,
     });

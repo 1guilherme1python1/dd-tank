@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import type { HealthResponse } from "@ddtank/shared";
+import { computeLevelProgress, type HealthResponse } from "@ddtank/shared";
 import { ApiError, authApi } from "../lib/authApi";
 import type { StoredAccount } from "../lib/session";
 import AuthModal from "./AuthModal";
+import { LevelBadge, XpBar } from "./LevelProgress";
 import { GameButton, Plaque } from "./gameTheme";
 import PixelPortrait from "./PixelPortrait";
 import ProfileRankingModal from "./ProfileRankingModal";
@@ -17,8 +18,8 @@ interface Props {
   onDismissNotice(): void;
   onAuthenticated(account: StoredAccount): void;
   onLogout(): void;
-  /** Entra no Salão com a conta desta aba. Retorna a mensagem de erro, ou null. */
-  onJoin(): Promise<string | null>;
+  /** Abre o Salão de Jogos (lista de salas). */
+  onOpenHub(): void;
 }
 
 /** Prédios decorativos da arte (posição em % da imagem). Ainda não são clicáveis. */
@@ -44,16 +45,16 @@ export default function PlazaScreen({
   onDismissNotice,
   onAuthenticated,
   onLogout,
-  onJoin,
+  onOpenHub,
 }: Props) {
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [record, setRecord] = useState<Scoreline | null>(null);
   // Muda ao fechar o modal de perfil: recarrega o placar da barra superior.
   const [refreshKey, setRefreshKey] = useState(0);
 
   const token = account?.token ?? null;
+  const levelProgress = computeLevelProgress(account?.user.xp ?? 0);
 
   // Placar resumido: carregado ao entrar na Praça (inclusive ao voltar de uma partida) e após o perfil.
   useEffect(() => {
@@ -73,16 +74,13 @@ export default function PlazaScreen({
     };
   }, [token, refreshKey, onLogout]);
 
-  async function enterHall() {
+  function enterHall() {
     if (!connected) {
       setError("Sem conexão com o servidor.");
       return;
     }
-    setBusy(true);
     setError(null);
-    const err = await onJoin();
-    setBusy(false);
-    if (err) setError(err);
+    onOpenHub();
   }
 
   async function logout() {
@@ -121,12 +119,12 @@ export default function PlazaScreen({
         {account && (
           <button
             type="button"
-            onClick={() => void enterHall()}
-            disabled={busy || restoring}
+            onClick={enterHall}
+            disabled={restoring}
             className="group absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 transition duration-200 hover:scale-105 hover:drop-shadow-[0_0_18px_rgba(251,191,36,0.9)] disabled:opacity-80"
             style={{ left: "50%", top: "47%", width: "30%" }}
           >
-            <Plaque className="text-2xl md:text-3xl">{busy ? "Entrando..." : "Salão de Jogos"}</Plaque>
+            <Plaque className="text-2xl md:text-3xl">Salão de Jogos</Plaque>
             <span className="rounded-full bg-[#24140b]/85 px-3 py-1 text-sm font-bold text-amber-200 ring-1 ring-[#c8963e]">
               {health ? `${health.connectedClients} online` : "— online"}
             </span>
@@ -139,6 +137,12 @@ export default function PlazaScreen({
         <div className="absolute left-4 top-4 flex flex-wrap items-center gap-2">
           <PixelPortrait avatarId={account.user.avatarId} color="#fbbf24" size={52} />
           <Plaque className="text-base">{account.user.displayName}</Plaque>
+          <div className="flex flex-col items-start gap-1">
+            <LevelBadge level={levelProgress.level} />
+            <div className="w-[140px]" title={`${levelProgress.currentLevelXp} / ${levelProgress.nextLevelXp} XP`}>
+              <XpBar currentXp={levelProgress.currentLevelXp} nextXp={levelProgress.nextLevelXp} />
+            </div>
+          </div>
           <span className="rounded-full bg-[#24140b]/85 px-3 py-1 text-sm font-bold text-amber-200 ring-1 ring-[#c8963e]">
             {record ? `${record.wins} V / ${record.losses} D` : "— V / — D"}
           </span>

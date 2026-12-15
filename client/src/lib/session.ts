@@ -5,7 +5,7 @@ import { avatarOrDefault, type AuthUser } from "@ddtank/shared";
  * cada uma com uma conta, e cada uma reentra na sala no F5.
  */
 const ACCOUNT_KEY = "ddtank.account";
-const ROOM_KEY = "ddtank.inRoom";
+const ROOM_KEY = "ddtank.roomId";
 
 export interface StoredAccount {
   token: string;
@@ -44,12 +44,12 @@ export function clearAccount(): void {
   window.sessionStorage.removeItem(ROOM_KEY);
 }
 
-/** Marca que esta aba entrou na sala: ao reconectar (F5) ela volta sozinha. */
-export function setInRoom(value: boolean): void {
-  if (value) window.sessionStorage.setItem(ROOM_KEY, "1");
+/** Sala em que esta aba está: ao reconectar (F5) ela volta para a mesma sala. */
+export function setRoomId(roomId: string | null): void {
+  if (roomId) window.sessionStorage.setItem(ROOM_KEY, roomId);
   else window.sessionStorage.removeItem(ROOM_KEY);
 }
 
-export function wasInRoom(): boolean {
-  return window.sessionStorage.getItem(ROOM_KEY) === "1";
+export function loadRoomId(): string | null {
+  return window.sessionStorage.getItem(ROOM_KEY);
 }

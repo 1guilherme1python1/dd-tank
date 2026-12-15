@@ -422,11 +422,7 @@ export default function GameArena({
             PASS (P)
           </PixelButton>
         </div>
-      </div>
-
-      {/* Topo direito: minimapa em moldura de madeira, controles, itens 1 e 2 e dois slots bloqueados */}
-      {/* Fila de turnos por delay, logo abaixo do vento */}
-      <div className="pointer-events-none absolute left-1/2 top-[92px] z-10 -translate-x-1/2">
+        {/* Fila de turnos no fluxo da coluna, logo abaixo do PASS: nunca cobre o cronômetro */}
         <TurnQueue
           order={state.turnOrderPreview
             .map((id) => state.players.find((p) => p.playerId === id))
@@ -434,6 +430,8 @@ export default function GameArena({
           extraTurn={state.isExtraTurn && state.turnPhase === "AIMING"}
         />
       </div>
+
+      {/* Topo direito: minimapa em moldura de madeira, controles, itens 1 e 2 e dois slots bloqueados */}
 
       <div className="pointer-events-none absolute right-3 top-3 z-10 flex flex-col items-end gap-2">
         <div className="pixel-panel pointer-events-auto flex flex-col gap-1 p-1.5">
@@ -547,7 +545,12 @@ export default function GameArena({
             </div>
 
             <div className="w-full overflow-hidden rounded-lg border-2 border-[#8a5a2b] bg-[#fffaf0]/70 p-2">
-              <Scoreboard stats={state.stats} mvpPlayerId={state.mvpPlayerId} />
+              <Scoreboard
+                stats={state.stats}
+                mvpPlayerId={state.mvpPlayerId}
+                progression={snapshot.progression}
+                selfId={me.id}
+              />
             </div>
 
             {myStats && (

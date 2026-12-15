@@ -4,7 +4,6 @@ import { ConfigError, describeDatabaseUrl, loadConfig } from "../src/config.js";
 
 const BASE_ENV = {
   PORT: "3000",
-  ADMIN_PASSWORD: "admin-secreta",
   MAX_PLAYERS: "4",
   DATABASE_URL: "postgres://ddtank_user:senha-do-banco@postgres:5432/ddtank",
 };
@@ -38,6 +37,13 @@ describe("config: DATABASE_URL", () => {
         },
       );
     }
+  });
+});
+
+describe("config: senha de admin removida", () => {
+  it("ADMIN_PASSWORD no ambiente é ignorada sem falhar e não vira configuração", () => {
+    const config = loadConfig({ ...BASE_ENV, ADMIN_PASSWORD: "qualquer-coisa" }) as unknown as Record<string, unknown>;
+    assert.equal("adminPassword" in config, false);
   });
 });
 

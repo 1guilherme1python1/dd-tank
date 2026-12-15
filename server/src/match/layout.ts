@@ -5,6 +5,7 @@ import {
   isSolidPixel,
   type Facing,
   type GameMode,
+  type MapId,
   type Player,
   type TeamColor,
 } from "@ddtank/shared";
@@ -35,7 +36,12 @@ interface Spot {
  * 2v2: RED na metade esquerda (olhando para a direita), BLUE na direita (olhando para a esquerda).
  * FFA: espalhados pelo mapa, virados para o centro.
  */
-export function planSpawns(mask: Uint8Array, mode: GameMode, players: readonly Player[]): SpawnAssignment[] {
+export function planSpawns(
+  mask: Uint8Array,
+  mode: GameMode,
+  players: readonly Player[],
+  mapId?: MapId,
+): SpawnAssignment[] {
   if (mode === "2v2" && players.some((p) => p.team === null)) {
     throw new Error("No modo 2v2, todos os jogadores precisam de um time.");
   }
@@ -43,7 +49,7 @@ export function planSpawns(mask: Uint8Array, mode: GameMode, players: readonly P
   let lastError: Error = new Error("Sem posições de spawn disponíveis.");
   for (const tolerance of SLOPE_TOLERANCES) {
     try {
-      return planWithTolerance(mask, mode, players, tolerance);
+      return planWithTolerance(mask, mode, players, tolerance, mapId);
     } catch (err) {
       lastError = err instanceof Error ? err : lastError;
     }
@@ -51,13 +57,39 @@ export function planSpawns(mask: Uint8Array, mode: GameMode, players: readonly P
   throw lastError;
 }
 
+/**
+ * Faixas de x onde podem nascer jogadores nos mapas com obstáculos centrais. Fora delas (torre, monólito,
+ * pilares) o ponto de apoio existe, mas não serve para nascer.
+ */
+const SPAWN_ZONES: Partial<Record<MapId, readonly { x0: number; x1: number }[]>> = {
+  fortress: [
+    { x0: 150, x1: 520 },
+    { x0: 1080, x1: 1450 },
+  ],
+  skyruins: [
+    { x0: 100, x1: 470 },
+    { x0: 1130, x1: 1500 },
+  ],
+  volcano: [
+    { x0: 0, x1: 560 },
+    { x0: 1040, x1: 1600 },
+  ],
+};
+
+function inSpawnZone(spot: Spot, mapId: MapId | undefined): boolean {
+  const zones = mapId ? SPAWN_ZONES[mapId] : undefined;
+  if (!zones) return true;
+  return zones.some((z) => spot.x >= z.x0 && spot.x <= z.x1);
+}
+
 function planWithTolerance(
   mask: Uint8Array,
   mode: GameMode,
   players: readonly Player[],
   tolerance: number,
+  mapId: MapId | undefined,
 ): SpawnAssignment[] {
-  const spots = collectSpots(mask, tolerance);
+  const spots = collectSpots(mask, tolerance).filter((s) => inSpawnZone(s, mapId));
   const half = WORLD_WIDTH / 2;
 
   if (mode === "2v2") {

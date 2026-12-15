@@ -8,3 +8,5 @@ export * from "./terrain.js";
 export * from "./match.js";
 export * from "./physics.js";
 export * from "./items.js";
+export * from "./progression.js";
+export * from "./quickChat.js";

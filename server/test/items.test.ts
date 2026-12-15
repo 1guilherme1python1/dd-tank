@@ -20,7 +20,7 @@ import {
   type MatchShotFiredPayload,
   type MatchState,
 } from "@ddtank/shared";
-import { AdminAuth, FailureRateLimiter } from "../src/auth/adminAuth.js";
+import { FailureRateLimiter } from "../src/auth/rateLimiter.js";
 import { MatchManager, pickMvp, type MatchEvent } from "../src/match/MatchManager.js";
 import { RoomManager, type Outcome } from "../src/room/RoomManager.js";
 import { FakeClock } from "./fakeClock.js";
@@ -39,9 +39,8 @@ function errorText(result: Outcome): string {
 
 function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "meadow") {
   const limiter = new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() });
-  const room = new RoomManager({
+  const room = new RoomManager({ roomId: "t", roomNumber: 1, roomName: "Teste",
     maxPlayers: 4,
-    adminAuth: new AdminAuth(PASSWORD, limiter),
     reconnectGraceMs: 15_000,
     scheduler: noopScheduler,
   });
@@ -53,7 +52,6 @@ function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "mead
     const socketId = `s${i}`;
     const joined = must(room.join(socketId, { playerId: "acc-" + socketId, nickname: nickname }));
     if (i === 0) {
-      must(room.authenticateAdmin(socketId, PASSWORD, "test-ip"));
       must(room.updateConfig(socketId, { mode, mapId }));
     }
     return { socketId, playerId: joined.playerId };
@@ -162,14 +160,14 @@ describe("itens: Kit Médico", () => {
 
     // Vez do Beto: já está ferido, então pode curar.
     const hurt = playerOf(match, beto).hp;
-    assert.ok(hurt < 100);
+    assert.ok(hurt < 250);
     assert.equal(stateOf(match).activePlayerId, beto);
     const healedEvents: MatchEvent[] = [];
     match.onEvent((e) => healedEvents.push(e));
 
     must(match.toggleOrUseItem(beto, "heal"));
     const after = playerOf(match, beto);
-    assert.equal(after.hp, Math.min(100, hurt + 30));
+    assert.equal(after.hp, Math.min(250, hurt + 75));
     assert.equal(after.items.heal, 0);
     assert.equal(after.healedThisTurn, true);
     assert.equal(stateOf(match).turnPhase, "AIMING", "curar não encerra o turno");
@@ -341,13 +339,13 @@ describe("placar e MVP", () => {
 });
 
 describe("revanche (admin:rematch)", () => {
-  it("só começa depois do fim, sem exigir pronto de novo, e só para o admin", () => {
+  it("só começa depois do fim, sem exigir pronto de novo, e só para o dono", () => {
     const { room } = setup(["Ana", "Beto"]);
     assert.match(errorText(room.rematch("s0")), /depois do fim/);
 
     room.finishMatch();
     assert.equal(room.getState().phase, "FINISHED");
-    assert.match(errorText(room.rematch("s1")), /administrador/);
+    assert.match(errorText(room.rematch("s1")), /dono da sala/);
 
     must(room.rematch("s0"));
     assert.equal(room.getState().phase, "PLAYING");
@@ -361,7 +359,7 @@ describe("pendências da Task 5", () => {
     const ana = stateOf(match).activePlayerId!;
     const beto = stateOf(match).turnOrder.find((id) => id !== ana)!;
 
-    for (let round = 0; round < 12 && !stateOf(match).winner; round++) {
+    for (let round = 0; round < 30 && !stateOf(match).winner; round++) {
       if (stateOf(match).activePlayerId === beto) {
         must(match.passTurn(beto));
         continue;

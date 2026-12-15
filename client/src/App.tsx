@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Card, StatusBadge } from "./components/ui";
 import PlazaScreen from "./components/PlazaScreen";
 import LobbyScreen from "./components/LobbyScreen";
 import GameArena from "./components/GameArena";
-import AdminLoginModal from "./components/AdminLoginModal";
+import RoomHubScreen from "./components/RoomHubScreen";
 import SoundControl from "./components/SoundControl";
 import { installSoundHooks } from "./lib/soundEngine";
 import { ApiError, authApi } from "./lib/authApi";
 import { clearAccount, loadAccount, saveAccount, type StoredAccount } from "./lib/session";
 import { useMatchState } from "./lib/useMatchState";
+import { useQuickChat } from "./lib/quickChat";
+import { useHub } from "./lib/useHub";
 import { useRoom } from "./lib/useRoom";
 import { useServerHealth } from "./lib/useServerHealth";
 
@@ -17,8 +19,11 @@ export default function App() {
   const [account, setAccount] = useState<StoredAccount | null>(() => loadAccount());
   const room = useRoom(account?.token ?? null);
   const match = useMatchState();
+  const quickChat = useQuickChat();
   const { health, error: healthError } = useServerHealth();
-  const [adminOpen, setAdminOpen] = useState(false);
+  // Tela fora da sala: a Praça ou o Salão de Jogos (Hub) com a lista de salas.
+  const [view, setView] = useState<"plaza" | "hub">("plaza");
+  const hub = useHub(view === "hub");
 
   // Sons globais: desbloqueio no primeiro gesto, hover e clique em botões, silêncio em aba oculta.
   useEffect(() => installSoundHooks(), []);
@@ -56,9 +61,56 @@ export default function App() {
   }, []);
 
   const { me, room: state } = room;
+
+  /** Sai da sala e volta ao Salão de Jogos (Hub). */
+  const leaveToHub = useCallback(async () => {
+    await room.leave();
+    setView("hub");
+  }, [room.leave]);
+
+  // Ao sair da sala (volta para a Praça), recarrega a conta: o nível e o XP podem ter mudado na partida.
+  const wasInRoomRef = useRef(false);
+  useEffect(() => {
+    if (me) {
+      wasInRoomRef.current = true;
+      return;
+    }
+    if (!wasInRoomRef.current) return;
+    wasInRoomRef.current = false;
+    const stored = loadAccount();
+    if (!stored) return;
+    let alive = true;
+    authApi
+      .me(stored.token)
+      .then((res) => {
+        if (!alive) return;
+        saveAccount({ token: stored.token, user: res.user });
+        setAccount({ token: stored.token, user: res.user });
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [me]);
   // Praça: tela cheia, sem cabeçalho nem rodapé (ela já mostra conexão e jogadores online).
   // A checagem direta estreita me e state para o restante do componente.
   if (!me || !state) {
+    if (view === "hub") {
+      return (
+        <main className="lobby-screen min-h-screen px-4 py-4 text-amber-50">
+          <div className="mx-auto flex max-w-[min(94vw,1720px)] flex-col gap-4">
+            <RoomHubScreen
+              rooms={hub.rooms}
+              error={hub.error ?? room.notice}
+              connected={room.connected}
+              onCreate={room.createRoom}
+              onJoin={room.join}
+              onBack={() => setView("plaza")}
+            />
+          </div>
+        </main>
+      );
+    }
     return (
       <main className="fixed inset-0 bg-[#140a05]">
         <PlazaScreen
@@ -70,7 +122,7 @@ export default function App() {
           onDismissNotice={room.dismissNotice}
           onAuthenticated={onAuthenticated}
           onLogout={onLogout}
-          onJoin={room.join}
+          onOpenHub={() => setView("hub")}
         />
       </main>
     );
@@ -88,7 +140,7 @@ export default function App() {
           effects={match.effects}
           onReturnToLobby={() => void room.returnToLobby()}
           onRematch={() => void room.rematch()}
-          onLeave={() => void room.leave()}
+          onLeave={() => void leaveToHub()}
         />
       </main>
     );
@@ -103,14 +155,15 @@ export default function App() {
         me={me}
         connected={room.connected}
         flash={room.flash}
-        onLeave={room.leave}
-        onOpenAdmin={() => setAdminOpen(true)}
+        onLeave={() => void leaveToHub()}
         onToggleReady={() => room.setReady(!me.isReady)}
         onSelectTeam={(team) => room.selectTeam(team)}
         onMovePlayer={(id, team) => room.movePlayerTeam(id, team)}
         onKick={(id) => room.kickPlayer(id)}
         onUpdateConfig={(patch) => room.updateConfig(patch)}
         onStartMatch={() => room.startMatch()}
+        bubbles={quickChat.bubbles}
+        onQuickChat={(phraseId) => void quickChat.send(phraseId)}
       />
     );
   } else {
@@ -171,13 +224,6 @@ export default function App() {
           {inLobby && <span> · socket.id: {room.socketId ?? "—"}</span>}
         </footer>
       </div>
-
-      {adminOpen && !me.isAdmin && (
-        <AdminLoginModal
-          onSubmit={room.adminAuth}
-          onClose={() => setAdminOpen(false)}
-        />
-      )}
     </main>
   );
 }

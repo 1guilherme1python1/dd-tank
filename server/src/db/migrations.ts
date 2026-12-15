@@ -51,6 +51,10 @@ export const MIGRATION_STATEMENTS: readonly string[] = [
    )`,
   `CREATE INDEX IF NOT EXISTS match_participants_match_id_idx ON match_participants (match_id)`,
   `CREATE INDEX IF NOT EXISTS match_participants_user_id_idx ON match_participants (user_id)`,
+  // Níveis e XP. Contas e partidas antigas ficam com level 1 e XP 0 (os DEFAULTs) sem reescrever nada.
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS xp INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS level INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE match_participants ADD COLUMN IF NOT EXISTS xp_earned INTEGER NOT NULL DEFAULT 0`,
 ];
 
 /** Chave fixa do advisory lock: duas instâncias subindo juntas não rodam o schema ao mesmo tempo. */

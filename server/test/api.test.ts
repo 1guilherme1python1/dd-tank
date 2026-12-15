@@ -4,7 +4,7 @@ import type { Server } from "node:http";
 import { after, before, describe, it } from "node:test";
 import express from "express";
 import { AccountService } from "../src/auth/accounts.js";
-import { FailureRateLimiter } from "../src/auth/adminAuth.js";
+import { FailureRateLimiter } from "../src/auth/rateLimiter.js";
 import { InMemoryRepository } from "../src/db/inMemoryRepository.js";
 import { createApiRouter } from "../src/http/apiRoutes.js";
 

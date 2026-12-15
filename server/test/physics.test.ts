@@ -19,9 +19,27 @@ const shooter = (x: number, y: number) => ({ playerId: "shooter", x, y, facing: 
 
 describe("física do projétil", () => {
   it("potência mapeia linearmente para a velocidade de saída", () => {
-    assert.equal(powerToSpeed(1), 220);
+    assert.equal(powerToSpeed(1), 100);
     assert.equal(powerToSpeed(100), 980);
-    assert.equal(powerToSpeed(0), 220, "abaixo do mínimo é limitado");
+    assert.equal(powerToSpeed(0), 100, "abaixo do mínimo é limitado");
+  });
+
+  it("tiro de força 5 é curto: cai perto do atirador, longe do meio da arena", () => {
+    // Terreno plano em y=700; o atirador fica em y=600 (pés em 618). Ângulo 45° (alcance máximo para a força).
+    const mask = empty();
+    for (let y = 700; y < WORLD_HEIGHT; y++) for (let x = 0; x < WORLD_WIDTH; x++) mask[y * WORLD_WIDTH + x] = 1;
+    const sim = simulateShot({ mask, shooter: shooter(200, 600), players: [], angle: 45, power: 5, wind: 0 });
+    assert.equal(sim.impact.type, "TERRAIN");
+    assert.ok(sim.impact.x - 200 < 180, `impacto a ${sim.impact.x - 200} px, esperado < 180`);
+  });
+
+  it("tiro de força 100 continua cruzando a arena", () => {
+    const mask = empty();
+    for (let y = 700; y < WORLD_HEIGHT; y++) for (let x = 0; x < WORLD_WIDTH; x++) mask[y * WORLD_WIDTH + x] = 1;
+    const sim = simulateShot({ mask, shooter: shooter(100, 600), players: [], angle: 45, power: 100, wind: 0 });
+    // Sai pela lateral ou cai muito à frente: passa de 1000 px do atirador.
+    const reach = sim.impact.x - 100;
+    assert.ok(reach > 1000, `alcance de ${reach} px, esperado > 1000`);
   });
 
   it("descreve um arco: sobe, atinge o topo e desce", () => {

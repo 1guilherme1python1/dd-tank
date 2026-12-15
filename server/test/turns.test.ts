@@ -9,7 +9,7 @@ import {
   type MatchState,
   type MatchWinner,
 } from "@ddtank/shared";
-import { AdminAuth, FailureRateLimiter } from "../src/auth/adminAuth.js";
+import { FailureRateLimiter } from "../src/auth/rateLimiter.js";
 import { MatchManager, resolveWinner, type MatchEvent } from "../src/match/MatchManager.js";
 import { RoomManager, type Outcome } from "../src/room/RoomManager.js";
 import { FakeClock } from "./fakeClock.js";
@@ -37,9 +37,8 @@ interface Seat {
 /** Partida pronta com relógio falso. Ana é sempre o admin (s0) e começa na 2v2 (RED). */
 function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "meadow") {
   const limiter = new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() });
-  const room = new RoomManager({
+  const room = new RoomManager({ roomId: "t", roomNumber: 1, roomName: "Teste",
     maxPlayers: 4,
-    adminAuth: new AdminAuth(PASSWORD, limiter),
     reconnectGraceMs: 15_000,
     scheduler: noopScheduler,
   });
@@ -51,7 +50,6 @@ function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "mead
     const socketId = `s${i}`;
     const joined = must(room.join(socketId, { playerId: "acc-" + socketId, nickname: nickname }));
     if (i === 0) {
-      must(room.authenticateAdmin(socketId, PASSWORD, "test-ip"));
       must(room.updateConfig(socketId, { mode, mapId }));
     }
     seats.push({ nickname, socketId, playerId: joined.playerId });

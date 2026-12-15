@@ -1,5 +1,12 @@
 import { useSyncExternalStore } from "react";
-import { AVATAR_OPTIONS, DEFAULT_AVATAR_ID, WORLD_HEIGHT, WORLD_WIDTH, type AvatarId } from "@ddtank/shared";
+import {
+  AVATAR_OPTIONS,
+  DEFAULT_AVATAR_ID,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  type AvatarId,
+  type MapId,
+} from "@ddtank/shared";
 
 /** Altura do personagem no mundo (px). Os pés ficam em y + PLAYER_RADIUS. */
 export const CHARACTER_HEIGHT = 64;
@@ -26,6 +33,39 @@ export interface PixelAssets {
   /** Os 6 personagens escolhíveis, já recortados e na altura do personagem. */
   avatars: Record<AvatarId, PixelSprite | null>;
   cannon: PixelSprite | null;
+  /** Fundos 1600×900 dos mapas novos (pasta mapas/). */
+  mapBgs: Partial<Record<MapId, HTMLCanvasElement>>;
+  /** Texturas 256×256 dos mapas novos, repetíveis. */
+  mapTiles: Partial<Record<MapId, ImageData>>;
+}
+
+/** Mapas com fundo e textura próprios em /assets/mapas/. */
+const MAP_ASSET_IDS = ["fortress", "skyruins", "volcano"] as const;
+
+/** Carrega fundo e textura de cada mapa novo. Falha de um mapa não derruba os outros. */
+async function loadMapAssets(): Promise<{
+  bgs: Partial<Record<MapId, HTMLCanvasElement>>;
+  tiles: Partial<Record<MapId, ImageData>>;
+}> {
+  const bgs: Partial<Record<MapId, HTMLCanvasElement>> = {};
+  const tiles: Partial<Record<MapId, ImageData>> = {};
+  await Promise.all(
+    MAP_ASSET_IDS.map(async (map) => {
+      try {
+        const bgImg = await loadFirst([`/assets/mapas/bg-${map}`]);
+        if (bgImg) bgs[map] = processBackground(bgImg);
+      } catch (err) {
+        console.warn(`[pixel] bg-${map} não carregou; usando céu procedural.`, err);
+      }
+      try {
+        const tileImg = await loadFirst([`/assets/mapas/tile-${map}`]);
+        if (tileImg) tiles[map] = processTile(tileImg);
+      } catch (err) {
+        console.warn(`[pixel] tile-${map} não carregou; usando cor procedural.`, err);
+      }
+    }),
+  );
+  return { bgs, tiles };
 }
 
 /** Caminhos tentados em ordem. Cobre a pasta pixel/ e a raiz de assets, e os formatos .png/.jpg/.jpeg. */
@@ -49,6 +89,8 @@ let current: PixelAssets = {
   dirtTile: null,
   avatars: EMPTY_AVATARS,
   cannon: null,
+  mapBgs: {},
+  mapTiles: {},
 };
 const listeners = new Set<() => void>();
 let started = false;
@@ -301,6 +343,7 @@ export function preloadPixelAssets(): void {
       return img ? processSprite(img, { width: CANNON_WIDTH }) : null;
     }),
   ]).then(async ([meadowBg, dirtTile, cannon]) => {
+    const mapAssets = await loadMapAssets();
     const loaded = await Promise.all(
       AVATAR_OPTIONS.map((option) =>
         safe(option.id, async () => {
@@ -319,6 +362,8 @@ export function preloadPixelAssets(): void {
       dirtTile,
       avatars,
       cannon,
+      mapBgs: mapAssets.bgs,
+      mapTiles: mapAssets.tiles,
     };
     for (const listener of listeners) listener();
   });

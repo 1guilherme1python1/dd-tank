@@ -1,15 +1,18 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { playReadyStamp } from "../lib/soundEngine";
 import {
   AVAILABLE_MAPS,
   type MatchConfig,
   type Player,
+  type QuickChatId,
   type RoomState,
   type TeamColor,
 } from "@ddtank/shared";
 import ConfigPanel from "./ConfigPanel";
-import LobbyFigure from "./LobbyFigure";
+import PlayerCard from "./PlayerCard";
+import type { QuickChatBubble } from "../lib/quickChat";
 import MapPreview from "./MapPreview";
+import MapPickerModal from "./MapPickerModal";
 import { PixelButton, Plaque } from "./gameTheme";
 import { startBlockReason } from "../lib/roomRules";
 
@@ -61,89 +64,17 @@ interface Props {
   me: Player;
   connected: boolean;
   flash: string | null;
+  /** Sai da sala e volta ao Salão (Hub). */
   onLeave(): void;
-  onOpenAdmin(): void;
   onToggleReady(): void;
   onSelectTeam(team: TeamColor): void;
   onMovePlayer(playerId: string, team: TeamColor): void;
   onKick(playerId: string): void;
   onUpdateConfig(patch: Partial<MatchConfig>): void;
   onStartMatch(): void;
-}
-
-function PlayerCard({
-  player,
-  color,
-  isMe,
-  isAdmin,
-  is2v2,
-  onMove,
-  onKick,
-}: {
-  player: Player;
-  color: string;
-  isMe: boolean;
-  isAdmin: boolean;
-  is2v2: boolean;
-  onMove(team: TeamColor): void;
-  onKick(): void;
-}) {
-  const stamp = !player.connected
-    ? { text: "RECONECTANDO", go: false }
-    : player.isReady
-      ? { text: "PRONTO!", go: true }
-      : { text: "AGUARDANDO...", go: false };
-
-  return (
-    <div className="lobby-card flex min-h-[170px] flex-col" style={{ "--team": color } as CSSProperties}>
-      <div className="lobby-card-bar flex items-center justify-between gap-2 px-2 py-1.5">
-        <span className="pixel-font truncate text-[9px] text-amber-50" title={player.nickname}>
-          {player.nickname}
-        </span>
-        {isMe && <span className="font-label shrink-0 text-[13px] text-amber-300">(VOCÊ)</span>}
-      </div>
-
-      <div className="flex flex-1 flex-col items-center justify-end gap-1 pb-2">
-        {player.isAdmin && (
-          <img
-            src="/assets/icon-crown.png"
-            alt="Admin"
-            width={24}
-            height={24}
-            style={{ imageRendering: "pixelated" }}
-            className="lobby-crown"
-          />
-        )}
-        <LobbyFigure avatarId={player.avatarId} color={color} height={96} />
-      </div>
-
-      <div className="flex justify-center pb-2">
-        <span className={`lobby-stamp ${stamp.go ? "lobby-stamp--go" : "lobby-stamp--wait"}`}>{stamp.text}</span>
-      </div>
-
-      {isAdmin && !isMe && (
-        <div className="flex items-center gap-2 px-2 pb-2">
-          {is2v2 && player.team && (
-            <select
-              aria-label={`Time de ${player.nickname}`}
-              value={player.team}
-              onChange={(e) => onMove(e.target.value as TeamColor)}
-              className="font-label min-w-0 flex-1 border-2 border-[#1b0d06] bg-[#3b2314] px-1 py-1 text-[13px] text-amber-50"
-            >
-              {TEAMS.map((team) => (
-                <option key={team} value={team}>
-                  {TEAM_NAME[team]}
-                </option>
-              ))}
-            </select>
-          )}
-          <PixelButton tone="ruby" small onClick={onKick}>
-            Expulsar
-          </PixelButton>
-        </div>
-      )}
-    </div>
-  );
+  /** Balões de fala ativos, por id de jogador. */
+  bubbles: Record<string, QuickChatBubble>;
+  onQuickChat(phraseId: QuickChatId): void;
 }
 
 export default function LobbyScreen(props: Props) {
@@ -157,12 +88,22 @@ export default function LobbyScreen(props: Props) {
   }, [me.isReady]);
   const is2v2 = room.config.mode === "2v2";
   const teamCapacity = Math.ceil(room.maxPlayers / 2);
-  const blockReason = me.isAdmin ? startBlockReason(room) : null;
+  // Quem edita a sala é o dono: quem criou a sala (ou, se ele sai, o próximo jogador conectado).
+  const canEdit = me.isAdmin;
+  const blockReason = canEdit ? startBlockReason(room) : null;
   const map = AVAILABLE_MAPS.find((m) => m.id === room.config.mapId);
+  const mapIndex = AVAILABLE_MAPS.findIndex((m) => m.id === room.config.mapId);
   const cells = buildCells(room);
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  /** Troca de mapa em volta da lista (◄ / ►). */
+  function cycleMap(step: 1 | -1) {
+    const next = AVAILABLE_MAPS[(mapIndex + step + AVAILABLE_MAPS.length) % AVAILABLE_MAPS.length];
+    props.onUpdateConfig({ mapId: next.id });
+  }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 pb-10">
       {/* Barra do Salão */}
       <section className="pixel-panel lobby-panel flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-3">
@@ -174,14 +115,11 @@ export default function LobbyScreen(props: Props) {
             style={{ imageRendering: "pixelated" }}
           />
           <span className="pixel-font text-[10px] text-[#fde68a]" style={{ textShadow: "1px 1px 0 #1b0d06" }}>
-            Salão de Jogos • Sala #1
-          </span>
-          <span className="pixel-font text-[10px] text-amber-300">
-            {room.players.length} / {room.maxPlayers} JOGADORES
+            Sala #{room.roomNumber} · {room.roomName} · {room.players.length}/{room.maxPlayers}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {me.isAdmin ? (
+          {me.isAdmin && (
             <span className="pixel-tag inline-flex items-center gap-2">
               <img
                 src="/assets/icon-crown.png"
@@ -190,15 +128,11 @@ export default function LobbyScreen(props: Props) {
                 height={18}
                 style={{ imageRendering: "pixelated" }}
               />
-              ADMIN ATIVO
+              DONO DA SALA
             </span>
-          ) : (
-            <PixelButton tone="royal" small onClick={props.onOpenAdmin} disabled={!connected}>
-              Modo Admin
-            </PixelButton>
           )}
           <PixelButton tone="ruby" small onClick={props.onLeave}>
-            Voltar à Praça
+            Voltar ao Salão
           </PixelButton>
         </div>
       </section>
@@ -219,11 +153,14 @@ export default function LobbyScreen(props: Props) {
                   key={cell.key}
                   player={cell.player}
                   color={cell.color}
+                  isFfa={room.config.mode === "ffa"}
                   isMe={cell.player.id === me.id}
                   isAdmin={me.isAdmin}
                   is2v2={is2v2}
+                  bubble={props.bubbles[cell.player.id]}
                   onMove={(team) => props.onMovePlayer(cell.player.id, team)}
                   onKick={() => props.onKick(cell.player.id)}
+                  onQuickChat={props.onQuickChat}
                 />
               );
             }
@@ -236,6 +173,19 @@ export default function LobbyScreen(props: Props) {
               room.players.filter((p) => p.team === cell.team).length < teamCapacity;
             const body = (
               <>
+                <span aria-hidden="true" className="lobby-corner lobby-corner--tl" />
+                <span aria-hidden="true" className="lobby-corner lobby-corner--tr" />
+                <span aria-hidden="true" className="lobby-corner lobby-corner--bl" />
+                <span aria-hidden="true" className="lobby-corner lobby-corner--br" />
+                <svg aria-hidden="true" viewBox="0 0 40 48" width={36} height={44} className="opacity-50" shapeRendering="crispEdges">
+                  <path
+                    d="M4 4 H36 V26 L20 44 L4 26 Z"
+                    fill="none"
+                    stroke="#c8963e"
+                    strokeWidth="2"
+                    strokeDasharray="3 3"
+                  />
+                </svg>
                 <span className="pixel-font text-center text-[9px] leading-relaxed text-amber-200">
                   {cell.team ? TEAM_NAME[cell.team] : "VAGA LIVRE"}
                 </span>
@@ -263,10 +213,41 @@ export default function LobbyScreen(props: Props) {
 
         {/* Coluna central: prévia do mapa */}
         <section className="pixel-panel lobby-panel flex flex-col gap-3 p-4">
-          <span className="pixel-tag self-start">{map?.name ?? room.config.mapId}</span>
-          <div className="border-2 border-[#1b0d06]">
-            <MapPreview mapId={room.config.mapId} />
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              aria-label="Mapa anterior"
+              disabled={!canEdit || !connected}
+              onClick={() => cycleMap(-1)}
+              className="pixel-font px-2 py-1 text-[12px] text-amber-200 disabled:opacity-40"
+            >
+              ◄
+            </button>
+            <span className="pixel-tag">{map?.name ?? room.config.mapId}</span>
+            <button
+              type="button"
+              aria-label="Próximo mapa"
+              disabled={!canEdit || !connected}
+              onClick={() => cycleMap(1)}
+              className="pixel-font px-2 py-1 text-[12px] text-amber-200 disabled:opacity-40"
+            >
+              ►
+            </button>
           </div>
+          <button
+            type="button"
+            aria-label="Escolher mapa"
+            disabled={!canEdit || !connected}
+            onClick={() => setPickerOpen(true)}
+            className="border-2 border-[#1b0d06] disabled:cursor-default"
+          >
+            <MapPreview mapId={room.config.mapId} />
+          </button>
+          {canEdit && (
+            <PixelButton tone="gold" small onClick={() => setPickerOpen(true)} disabled={!connected}>
+              ESCOLHER MAPA
+            </PixelButton>
+          )}
           <p className="font-label text-[14px] leading-snug text-[#f5e6c4]/90">{map?.description}</p>
           <div className="mt-auto flex flex-wrap gap-2">
             <Badge>{is2v2 ? "2v2" : "TODOS CONTRA TODOS"}</Badge>
@@ -277,7 +258,7 @@ export default function LobbyScreen(props: Props) {
         </section>
 
         {/* Coluna direita: regras e mochila */}
-        <ConfigPanel config={room.config} editable={me.isAdmin && connected} onChange={props.onUpdateConfig} />
+        <ConfigPanel config={room.config} editable={canEdit && connected} onChange={props.onUpdateConfig} />
       </div>
 
       {/* Rodapé: pronto e início */}
@@ -290,7 +271,7 @@ export default function LobbyScreen(props: Props) {
         >
           {me.isReady ? "CANCELAR PRONTO" : "PRONTO!"}
         </PixelButton>
-        {me.isAdmin && (
+        {canEdit && (
           <div className="flex flex-col items-end gap-1">
             <PixelButton
               tone="gold"
@@ -311,6 +292,17 @@ export default function LobbyScreen(props: Props) {
           </div>
         )}
       </section>
+
+      {pickerOpen && canEdit && (
+        <MapPickerModal
+          currentId={room.config.mapId}
+          onPick={(mapId) => {
+            props.onUpdateConfig({ mapId });
+            setPickerOpen(false);
+          }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </div>
   );
 }
