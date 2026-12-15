@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  DAMAGE_BOOST_MULTIPLIER,
   EXPLOSION_SETTLE_MS,
+  combatDamageMultiplier,
   MULTI_SHOT_DELAY_MS,
   PLAYER_RADIUS,
   PROJECTILE_RADIUS,
@@ -118,22 +118,18 @@ function findHit(match: MatchManager, shooterId: string, targetId: string, mapId
 }
 
 describe("itens: exclusividade e armar/desarmar", () => {
-  it("o Avião não combina com os outros e armar um deles desarma o Avião", () => {
-    assert.deepEqual(toggleArmedItem([], "double_shot"), ["double_shot"]);
-    assert.deepEqual(toggleArmedItem(["double_shot"], "damage_boost"), ["double_shot", "damage_boost"]);
-    assert.deepEqual(toggleArmedItem(["double_shot", "damage_boost"], "teleport"), ["teleport"]);
-    assert.deepEqual(toggleArmedItem(["teleport"], "damage_boost"), ["damage_boost"]);
-    assert.deepEqual(toggleArmedItem(["damage_boost"], "damage_boost"), []);
+  it("o Avião e o Gelo são exclusivos: armar um desarma o outro, e armar de novo desarma", () => {
+    assert.deepEqual(toggleArmedItem([], "teleport"), ["teleport"]);
+    assert.deepEqual(toggleArmedItem(["teleport"], "ice"), ["ice"]);
+    assert.deepEqual(toggleArmedItem(["ice"], "ice"), []);
   });
 
   it("armar pelo servidor não gasta carga; desarmar também não", () => {
     const { match, events } = setup(["Ana", "Beto"]);
     const ana = stateOf(match).activePlayerId!;
 
-    must(match.toggleOrUseItem(ana, "double_shot"));
     must(match.toggleOrUseItem(ana, "teleport"));
     assert.deepEqual(playerOf(match, ana).armedItems, ["teleport"]);
-    assert.equal(playerOf(match, ana).items.double_shot, 2);
     assert.equal(playerOf(match, ana).items.teleport, 1);
 
     must(match.toggleOrUseItem(ana, "teleport"));
@@ -192,14 +188,14 @@ describe("itens: Kit Médico", () => {
 });
 
 describe("itens: +1 Tiro e +50% Dano no disparo", () => {
-  it("+1 Tiro dispara 2 projéteis, o 2º 350 ms depois, e consome 1 carga", () => {
+  it("Ataque +1 dispara 2 projéteis, o 2º 350 ms depois, e não gasta carga", () => {
     const { match, events, clock } = setup(["Ana", "Beto"]);
     const ana = stateOf(match).activePlayerId!;
-    must(match.toggleOrUseItem(ana, "double_shot"));
+    must(match.toggleOrUseItem(ana, "attack_plus_1"));
     must(match.fire(ana, { power: 1, angle: -20 }));
 
     const shot = lastShot(events);
-    assert.deepEqual(shot.usedItems, ["double_shot"]);
+    assert.deepEqual(shot.usedItems, ["attack_plus_1"]);
     assert.equal(shot.projectiles.length, 2);
     assert.equal(shot.projectiles[0].launchDelayMs, 0);
     assert.equal(shot.projectiles[1].launchDelayMs, MULTI_SHOT_DELAY_MS);
@@ -208,7 +204,7 @@ describe("itens: +1 Tiro e +50% Dano no disparo", () => {
       shot.totalDurationMs,
       Math.max(...shot.projectiles.map((p) => p.launchDelayMs + p.flightDurationMs)),
     );
-    assert.equal(playerOf(match, ana).items.double_shot, 1);
+    assert.deepEqual(playerOf(match, ana).combatItems, ["attack_plus_1"]);
     assert.deepEqual(playerOf(match, ana).armedItems, []);
     assert.equal(stateOf(match).stats.find((s) => s.playerId === ana)!.itemsUsed, 1);
 
@@ -219,7 +215,7 @@ describe("itens: +1 Tiro e +50% Dano no disparo", () => {
     assert.equal(stateOf(match).turnPhase, "AIMING");
   });
 
-  it("+50% Dano multiplica o dano pelo fator e arredonda para inteiro", () => {
+  it("Power +50% multiplica o dano pelo fator e arredonda para inteiro", () => {
     const { match, events } = setup(["Ana", "Beto"]);
     const ana = stateOf(match).activePlayerId!;
     const beto = stateOf(match).turnOrder.find((id) => id !== ana)!;
@@ -228,7 +224,7 @@ describe("itens: +1 Tiro e +50% Dano no disparo", () => {
 
     const before = stateOf(match).players;
     const shooter = playerOf(match, ana);
-    must(match.toggleOrUseItem(ana, "damage_boost"));
+    must(match.toggleOrUseItem(ana, "power_50"));
     must(match.fire(ana, hit));
     const shot = lastShot(events);
     const projectile = shot.projectiles[0];
@@ -245,18 +241,18 @@ describe("itens: +1 Tiro e +50% Dano no disparo", () => {
     assert.ok(base, "o Beto deveria estar na área da explosão");
     const entry = projectile.damages.find((d) => d.playerId === beto);
     assert.ok(entry);
-    assert.equal(entry.amount, scaleDamage(base.amount, DAMAGE_BOOST_MULTIPLIER));
+    assert.equal(entry.amount, scaleDamage(base.amount, combatDamageMultiplier(["power_50"])));
   });
 
-  it("+1 Tiro e +50% Dano podem ser combinados: os dois projéteis saem com dano aumentado", () => {
+  it("Ataque +1 e Power +50% podem ser combinados: os dois projéteis saem com dano aumentado", () => {
     const { match, events } = setup(["Ana", "Beto"]);
     const ana = stateOf(match).activePlayerId!;
-    must(match.toggleOrUseItem(ana, "double_shot"));
-    must(match.toggleOrUseItem(ana, "damage_boost"));
+    must(match.toggleOrUseItem(ana, "attack_plus_1"));
+    must(match.toggleOrUseItem(ana, "power_50"));
     must(match.fire(ana, { power: 1, angle: -20 }));
 
     const shot = lastShot(events);
-    assert.deepEqual(shot.usedItems.sort(), ["damage_boost", "double_shot"]);
+    assert.deepEqual(shot.usedItems.sort(), ["attack_plus_1", "power_50"]);
     assert.equal(shot.projectiles.length, 2);
     assert.ok(shot.projectiles.every((p) => p.kind === "boosted"));
   });
@@ -283,12 +279,13 @@ describe("itens: Avião (teleporte)", () => {
     assert.equal(stateOf(match).stats.find((s) => s.playerId === ana)!.shotsFired, 0);
   });
 
-  it("o avião não combina com +1 Tiro: os dois não ficam armados juntos", () => {
+  it("o avião não combina com habilidades de combate: a habilidade é recusada", () => {
     const { match } = setup(["Ana", "Beto"]);
     const ana = stateOf(match).activePlayerId!;
     must(match.toggleOrUseItem(ana, "teleport"));
-    must(match.toggleOrUseItem(ana, "double_shot"));
-    assert.deepEqual(playerOf(match, ana).armedItems, ["double_shot"]);
+    assert.equal(match.toggleOrUseItem(ana, "attack_plus_1").ok, false);
+    assert.deepEqual(playerOf(match, ana).armedItems, ["teleport"]);
+    assert.deepEqual(playerOf(match, ana).combatItems, []);
   });
 });
 
@@ -297,11 +294,11 @@ describe("itens: modificadores expiram ao trocar de turno sem gastar carga", () 
     const { match } = setup(["Ana", "Beto"]);
     const ana = stateOf(match).activePlayerId!;
     const beto = stateOf(match).turnOrder.find((id) => id !== ana)!;
-    must(match.toggleOrUseItem(ana, "double_shot"));
+    must(match.toggleOrUseItem(ana, "attack_plus_1"));
     must(match.passTurn(ana));
 
     assert.deepEqual(playerOf(match, ana).armedItems, []);
-    assert.equal(playerOf(match, ana).items.double_shot, 2);
+    assert.deepEqual(playerOf(match, ana).combatItems, []);
     assert.equal(stateOf(match).activePlayerId, beto);
   });
 });

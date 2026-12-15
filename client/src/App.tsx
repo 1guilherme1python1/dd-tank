@@ -79,7 +79,7 @@ export default function App() {
   // Arena: palco 16:9 em tela cheia, sem cabeçalho (o próprio HUD traz som e saída).
   if (state.phase !== "LOBBY" && match.snapshot) {
     return (
-      <main className="fixed inset-0 flex items-center justify-center bg-[#140a05]">
+      <main className="arena-backdrop fixed inset-0 flex items-center justify-center">
         <GameArena
           room={state}
           me={me}
@@ -129,7 +129,7 @@ export default function App() {
           : "min-h-screen bg-[radial-gradient(ellipse_at_top,#3b2314_0%,#1a0e06_60%,#0c0603_100%)] px-4 py-6 text-amber-50"
       }
     >
-      <div className={`mx-auto flex max-w-6xl flex-col ${inLobby ? "gap-4" : "gap-5"}`}>
+      <div className={`mx-auto flex max-w-[min(94vw,1720px)] flex-col ${inLobby ? "gap-4" : "gap-5"}`}>
         {inLobby ? (
           <header className="flex flex-wrap items-center justify-between gap-4">
             <div>

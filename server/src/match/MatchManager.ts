@@ -8,21 +8,28 @@ import {
   CRATER_DEFAULT_RADIUS,
   CRATER_MAX_RADIUS,
   CRATER_MIN_RADIUS,
-  DAMAGE_BOOST_MULTIPLIER,
   DEFAULT_AIM_ANGLE,
   DEFAULT_MAX_HP,
   EXPLOSION_SETTLE_MS,
   HEAL_AMOUNT,
+  ICE_FREEZE_RADIUS,
+  ICE_FROZEN_TURNS,
+  INVISIBLE_TURNS,
   MAX_MOVE_ENERGY,
   MAX_POWER,
   MIN_POWER,
   MOVE_ENERGY_COST,
   MOVE_MIN_INTERVAL_MS,
-  MULTI_SHOT_COUNT,
   MULTI_SHOT_DELAY_MS,
   TURN_DISCONNECT_TIMEOUT_MS,
   DELAY_COSTS,
+  ITEM_DELAY_COSTS,
   ITEM_ENERGY_COSTS,
+  TRIDENT_ANGLES,
+  combatDamageMultiplier,
+  combatShotCount,
+  isCombatItem,
+  type CombatItemId,
   MAP_WIND_LIMITS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -46,6 +53,7 @@ import {
   type GameMode,
   type ItemId,
   type MapId,
+  type ModifierItemId,
   type MatchPlayerState,
   type MatchPlayerStats,
   type MatchShotFiredPayload,
@@ -63,13 +71,6 @@ import type { Outcome } from "../room/RoomManager.js";
 import { planSpawns, type SpawnAssignment } from "./layout.js";
 
 const fail = (error: string) => ({ ok: false as const, error });
-
-/** Delay de cada modificador, cobrado quando ele é usado num disparo. */
-const MODIFIER_DELAY: Partial<Record<ItemId, number>> = {
-  double_shot: DELAY_COSTS.doubleShot,
-  damage_boost: DELAY_COSTS.damageBoost,
-  teleport: DELAY_COSTS.teleport,
-};
 
 /** Relógio e timers injetáveis: os testes usam um relógio falso, sem dormir de verdade. */
 export interface MatchClock {
@@ -189,6 +190,8 @@ interface ActiveMatch {
   moveSpent: number;
   /** Verdadeiro se o jogador da vez também jogou no turno anterior. */
   isExtraTurn: boolean;
+  /** Avisos do lance atual (ver MatchState.notices). */
+  notices: string[];
 }
 
 /** Resultado de um projétil: o registro público e se acertou algum inimigo. */
@@ -250,6 +253,7 @@ export class MatchManager {
       mvpPlayerId: pickMvp(stats),
       turnOrderPreview: this.previewOrder(a),
       isExtraTurn: a.isExtraTurn,
+      notices: [...a.notices],
     };
   }
 
@@ -284,9 +288,12 @@ export class MatchManager {
         maxMoveEnergy: MAX_MOVE_ENERGY,
         items: createItemCharges(),
         armedItems: [],
+        combatItems: [],
         healedThisTurn: false,
         powerCharges: 0,
         powerArmed: false,
+        frozenTurns: 0,
+        invisibleTurns: 0,
         delay: 0,
         minAimAngle: bounds.min,
         maxAimAngle: bounds.max,
@@ -334,6 +341,7 @@ export class MatchManager {
       itemDelay: 0,
       moveSpent: 0,
       isExtraTurn: false,
+      notices: [],
     };
     this.advanceTurn(false);
     return { ok: true };
@@ -462,50 +470,65 @@ export class MatchManager {
 
     // Entra em RESOLVING: nenhuma ação de turno é aceita até o timer de resolução.
     a.turnPhase = "RESOLVING";
+    a.notices = [];
     this.clearTurnTimer();
 
-    // Modificadores: cada um armado gasta 1 carga e vale para este disparo.
-    const usedItems = [...shooter.armedItems];
-    for (const id of usedItems) {
-      if (isModifierItem(id)) shooter.items[id] = Math.max(0, shooter.items[id] - 1);
-    }
+    // Avião e Gelo armados gastam 1 carga neste tiro. Habilidades de combate ativadas no turno valem aqui.
+    const armedNow = [...shooter.armedItems];
+    for (const id of armedNow) shooter.items[id] = Math.max(0, shooter.items[id] - 1);
+    const combat: CombatItemId[] = [...shooter.combatItems];
+    const usedItems = [...armedNow, ...combat];
     shooter.armedItems = [];
     const stat = a.stats.get(shooter.playerId)!;
     stat.itemsUsed += usedItems.length;
 
-    const teleport = usedItems.includes("teleport");
-    const kind: ProjectileKind = teleport ? "teleport" : usedItems.includes("damage_boost") ? "boosted" : "standard";
-    const count = !teleport && usedItems.includes("double_shot") ? MULTI_SHOT_COUNT : 1;
+    const teleport = armedNow.includes("teleport");
+    const isIceShot = !teleport && armedNow.includes("ice");
+    const kind: ProjectileKind = teleport
+      ? "teleport"
+      : isIceShot
+        ? "ice"
+        : combat.length > 0
+          ? "boosted"
+          : "standard";
 
-    // Power: só um tiro que não seja o avião o consome. Ataque normal soma 1 carga.
-    // Os multiplicadores de +50% Dano e de Power se combinam (multiplicação).
-    const isPowerShot = !teleport && shooter.powerArmed;
+    // Power (medalhão): só um tiro que não seja o avião o consome. Ataque normal soma 1 carga.
+    // O Gelo não gasta nem soma Power.
+    const isPowerShot = !teleport && !isIceShot && shooter.powerArmed;
     if (isPowerShot) {
       shooter.powerArmed = false;
       shooter.powerCharges = 0;
-    } else if (!teleport) {
+    } else if (!teleport && !isIceShot) {
       shooter.powerCharges = Math.min(POWER_MAX_CHARGES, shooter.powerCharges + 1);
     }
-    const multiplier =
-      (kind === "boosted" ? DAMAGE_BOOST_MULTIPLIER : 1) * (isPowerShot ? POWER_DAMAGE_MULTIPLIER : 1);
-    // Delay do turno: o tiro base, o Power (se disparou) e cada modificador usado.
+    // Habilidades de combate (Power, tiros múltiplos, compensação) se combinam com o medalhão por multiplicação.
+    const multiplier = combatDamageMultiplier(combat) * (isPowerShot ? POWER_DAMAGE_MULTIPLIER : 1);
+    // Delay do turno: o tiro base e o Power do medalhão. Os itens já cobraram o delay ao ativar.
     a.actionDelay = DELAY_COSTS.baseShot + (isPowerShot ? DELAY_COSTS.powerShot : 0);
-    for (const id of usedItems) a.itemDelay += MODIFIER_DELAY[id] ?? 0;
+    for (const id of armedNow) a.itemDelay += ITEM_DELAY_COSTS[id];
+
+    // Quantidade de tiros em sequência e, com o Tridente, 3 projéteis em leque por tiro.
+    const shots = combatShotCount(combat);
+    const fan: readonly number[] = combat.includes("trident_x3") ? TRIDENT_ANGLES : [0];
 
     if (!teleport) stat.shotsFired += 1;
     const projectiles: ResolvedProjectile[] = [];
     let hitEnemy = false;
-    for (let index = 0; index < count && shooter.alive; index++) {
-      const result = this.resolveProjectile(a, shooter, {
-        index,
-        launchDelayMs: index * MULTI_SHOT_DELAY_MS,
-        kind,
-        power,
-        multiplier,
-        isPowerShot,
-      });
-      projectiles.push(result.projectile);
-      hitEnemy ||= result.hitEnemy;
+    for (let shot = 0; shot < shots && shooter.alive; shot++) {
+      for (const angleOffset of fan) {
+        if (!shooter.alive) break;
+        const result = this.resolveProjectile(a, shooter, {
+          index: projectiles.length,
+          launchDelayMs: shot * MULTI_SHOT_DELAY_MS,
+          kind,
+          power,
+          multiplier,
+          isPowerShot,
+          angleOffset,
+        });
+        projectiles.push(result.projectile);
+        hitEnemy ||= result.hitEnemy;
+      }
     }
     if (!teleport && hitEnemy) stat.shotsHit += 1;
 
@@ -515,6 +538,7 @@ export class MatchManager {
       payload: {
         shooterId: shooter.playerId,
         isPowerShot,
+        isIceShot,
         facing: shooter.facing,
         angle: shooter.aimAngle,
         power,
@@ -549,14 +573,16 @@ export class MatchManager {
       power: number;
       multiplier: number;
       isPowerShot: boolean;
+      /** Desvio em graus em relação à mira (Tridente). 0 para o tiro normal. */
+      angleOffset: number;
     },
   ): ProjectileResult {
-    const { index, launchDelayMs, kind, power, multiplier, isPowerShot } = options;
+    const { index, launchDelayMs, kind, power, multiplier, isPowerShot, angleOffset } = options;
     const sim = simulateShot({
       mask: a.mask,
       shooter: { playerId: shooter.playerId, x: shooter.x, y: shooter.y, facing: shooter.facing },
       players: a.players.map((p) => ({ playerId: p.playerId, x: p.x, y: p.y, alive: p.alive })),
-      angle: shooter.aimAngle,
+      angle: shooter.aimAngle + angleOffset,
       power,
       wind: a.wind,
     });
@@ -573,6 +599,7 @@ export class MatchManager {
 
     let crater: Crater | null = null;
     let teleportedTo: { x: number; y: number } | null = null;
+    let frozeEnemy = false;
 
     if (kind === "teleport") {
       // Avião: sem dano e sem cratera. Pousa no ponto de impacto, se houver espaço livre.
@@ -582,6 +609,16 @@ export class MatchManager {
           shooter.x = spot.x;
           shooter.y = spot.y;
           teleportedTo = spot;
+        }
+      }
+    } else if (kind === "ice") {
+      // Gelo: sem dano e sem cratera. Congela os inimigos vivos perto do impacto por 1 turno.
+      if (sim.impact.type !== "OUT_OF_BOUNDS") {
+        for (const p of a.players) {
+          if (!p.alive || !this.isEnemy(shooter, p, a.mode)) continue;
+          if (Math.hypot(p.x - sim.impact.x, p.y - sim.impact.y) > ICE_FREEZE_RADIUS) continue;
+          p.frozenTurns = ICE_FROZEN_TURNS;
+          frozeEnemy = true;
         }
       }
     } else if (sim.impact.type !== "OUT_OF_BOUNDS") {
@@ -605,6 +642,14 @@ export class MatchManager {
         const amount = scaleDamage(hit.amount, multiplier);
         target.hp = Math.max(0, target.hp - amount);
         if (target.hp === 0) target.alive = false;
+        if (amount > 0) {
+          // Qualquer dano quebra o gelo na hora; dano de inimigo também revela um invisível.
+          if (target.frozenTurns > 0) {
+            target.frozenTurns = 0;
+            a.notices.push(`O gelo de ${target.nickname} quebrou!`);
+          }
+          if (this.isEnemy(shooter, target, a.mode)) target.invisibleTurns = 0;
+        }
         entryFor(hit.playerId).amount += amount;
       }
     }
@@ -631,7 +676,7 @@ export class MatchManager {
     }
 
     // Estatísticas: só inimigos contam; auto-dano e dano em aliado ficam de fora.
-    let hitEnemy = false;
+    let hitEnemy = frozeEnemy;
     for (const entry of entries.values()) {
       const target = this.playerById(entry.playerId);
       if (!target || !this.isEnemy(shooter, target, a.mode)) continue;
@@ -659,8 +704,10 @@ export class MatchManager {
   }
 
   /**
-   * Usa o Kit Médico ou arma/desarma um modificador do jogador da vez.
-   * Heal: cura na hora, sem encerrar o turno. Os outros: só marcam o próximo tiro.
+   * Usa um item do jogador da vez:
+   * - Habilidades de combate (teclas 1–8): gastam energia e delay ao ativar, uma vez por turno, e valem no tiro.
+   * - Kit Médico e Invisibilidade: na hora, sem encerrar o turno.
+   * - Avião e Gelo: armam (ou desarmam) o próximo tiro. A carga é gasta ao atirar.
    */
   toggleOrUseItem(playerId: unknown, itemId: unknown): Outcome {
     const blocked = this.requireTurn(playerId);
@@ -670,6 +717,10 @@ export class MatchManager {
 
     const player = this.playerById(a.activePlayerId)!;
     if (!player.alive) return fail("Seu personagem não está mais na arena.");
+
+    if (isCombatItem(itemId)) return this.activateCombat(a, player, itemId);
+
+    if (itemId === "invisible" && player.invisibleTurns > 0) return fail("Você já está invisível.");
     if (player.items[itemId] <= 0) return fail("Você não tem mais cargas deste item.");
 
     if (itemId === "heal") {
@@ -677,7 +728,7 @@ export class MatchManager {
       if (player.hp >= player.maxHp) return fail("Seu HP já está cheio.");
       if (player.moveEnergy < ITEM_ENERGY_COSTS.heal) return fail("Energia insuficiente para este item.");
       player.moveEnergy -= ITEM_ENERGY_COSTS.heal;
-      a.itemDelay += DELAY_COSTS.heal;
+      a.itemDelay += ITEM_DELAY_COSTS.heal;
 
       const before = player.hp;
       player.hp = Math.min(player.maxHp, player.hp + HEAL_AMOUNT);
@@ -697,16 +748,50 @@ export class MatchManager {
       return { ok: true };
     }
 
-    // Modificador: armar (ou desarmar, sem gastar carga) respeitando a exclusividade do Avião.
+    if (itemId === "invisible") {
+      if (player.moveEnergy < ITEM_ENERGY_COSTS.invisible) return fail("Energia insuficiente para este item.");
+      player.moveEnergy -= ITEM_ENERGY_COSTS.invisible;
+      a.itemDelay += ITEM_DELAY_COSTS.invisible;
+      player.items.invisible -= 1;
+      player.invisibleTurns = INVISIBLE_TURNS;
+      a.stats.get(player.playerId)!.itemsUsed += 1;
+      this.emit({ type: "playerUpdated", player: { ...player } });
+      return { ok: true };
+    }
+
+    // Avião ou Gelo: armar (ou desarmar, sem gastar carga) respeitando a exclusividade entre eles.
     if (!isModifierItem(itemId)) return fail("Item inválido.");
+    if (player.combatItems.length > 0) {
+      return fail("As habilidades de combate não combinam com o Avião ou o Gelo neste turno.");
+    }
+    if (itemId === "ice" && player.powerArmed && !player.armedItems.includes("ice")) {
+      return fail("O Gelo não combina com o Power neste turno.");
+    }
     // Armar cobra a energia do item; desarmar devolve. Ao trocar de modificador, vale a diferença.
-    const before = player.armedItems;
+    const before: ItemId[] = player.armedItems;
     const after = toggleArmedItem(before, itemId);
     const cost = (ids: ItemId[]) => ids.reduce((sum, id) => sum + ITEM_ENERGY_COSTS[id], 0);
     const net = cost(after.filter((id) => !before.includes(id))) - cost(before.filter((id) => !after.includes(id)));
     if (net > 0 && player.moveEnergy < net) return fail("Energia insuficiente para este item.");
     player.moveEnergy -= net;
-    player.armedItems = after;
+    player.armedItems = after as ModifierItemId[];
+    this.emit({ type: "playerUpdated", player: { ...player } });
+    return { ok: true };
+  }
+
+  /**
+   * Ativa uma habilidade de combate: cobra energia e delay agora, uma vez por turno, e não combina com Avião/Gelo.
+   * Vale para o tiro deste turno (ver `fire`). Zera ao trocar de turno.
+   */
+  private activateCombat(a: ActiveMatch, player: MatchPlayerState, id: CombatItemId): Outcome {
+    if (player.combatItems.includes(id)) return fail("Este item já foi usado neste turno.");
+    if (player.armedItems.length > 0) {
+      return fail("As habilidades de combate não combinam com o Avião ou o Gelo neste turno.");
+    }
+    if (player.moveEnergy < ITEM_ENERGY_COSTS[id]) return fail("Energia insuficiente para este item.");
+    player.moveEnergy -= ITEM_ENERGY_COSTS[id];
+    player.combatItems = [...player.combatItems, id];
+    a.itemDelay += ITEM_DELAY_COSTS[id];
     this.emit({ type: "playerUpdated", player: { ...player } });
     return { ok: true };
   }
@@ -791,6 +876,7 @@ export class MatchManager {
     if (!player.alive) return fail("Seu personagem não está mais na arena.");
     if (player.powerCharges < POWER_MAX_CHARGES) return fail("O Power ainda não está carregado.");
     if (player.powerArmed) return fail("O Power já está armado.");
+    if (player.armedItems.includes("ice")) return fail("O Gelo não combina com o Power neste turno.");
 
     player.powerArmed = true;
     this.emit({ type: "playerUpdated", player: { ...player } });
@@ -828,7 +914,12 @@ export class MatchManager {
     a.itemDelay = 0;
     a.moveSpent = 0;
 
-    const next = this.pickNextIndex(a, a.turnIndex);
+    // Invisibilidade conta um turno completo de quem acabou de agir.
+    if (previous && previous.invisibleTurns > 0) previous.invisibleTurns -= 1;
+
+    // Avisos de um turno passado (sem disparo) somem; os do disparo que acabou ficam até o próximo disparo.
+    if (a.turnPhase === "AIMING") a.notices = [];
+    const next = this.pickTurnIndex(a, a.turnIndex);
     if (next < 0) {
       this.checkWinner();
       return;
@@ -836,6 +927,7 @@ export class MatchManager {
 
     if (previous) {
       previous.armedItems = [];
+      previous.combatItems = [];
       previous.healedThisTurn = false;
       previous.powerArmed = false;
     }
@@ -850,6 +942,7 @@ export class MatchManager {
     const current = this.playerById(a.activePlayerId)!;
     current.moveEnergy = MAX_MOVE_ENERGY;
     current.armedItems = [];
+    current.combatItems = [];
     current.healedThisTurn = false;
     current.powerArmed = false;
     this.scheduleTurnTimer();
@@ -857,14 +950,51 @@ export class MatchManager {
   }
 
   /**
+   * Próximo jogador que de fato joga. Quem está congelado perde a vez: o contador desce 1, o delay vai para
+   * depois dos jogadores livres (max(delay + 350, menor delay livre + 10)) e a escolha continua.
+   * Guarda: se todos os vivos estão congelados, o menor contador desce de todos, para alguém descongelar e agir.
+   */
+  private pickTurnIndex(a: ActiveMatch, fromIndex: number): number {
+    let from = fromIndex;
+    // Cada volta consome 1 contador de congelamento ou termina, então o laço sempre acaba.
+    for (;;) {
+      const living = a.players.filter((p) => p.alive);
+      if (living.length === 0) return -1;
+      if (living.every((p) => p.frozenTurns > 0)) {
+        const low = Math.min(...living.map((p) => p.frozenTurns));
+        for (const p of living) {
+          p.frozenTurns -= low;
+          if (p.frozenTurns === 0) a.notices.push(`${p.nickname} descongelou!`);
+        }
+      }
+      const next = this.pickNextIndex(a, from);
+      if (next < 0) return -1;
+      const candidate = this.playerById(a.turnOrder[next])!;
+      if (candidate.frozenTurns <= 0) return next;
+
+      candidate.frozenTurns -= 1;
+      const free = a.players.filter((p) => p.alive && p.frozenTurns === 0 && p.playerId !== candidate.playerId);
+      const minFree = free.length > 0 ? Math.min(...free.map((p) => p.delay)) : null;
+      candidate.delay = minFree === null ? candidate.delay + 350 : Math.max(candidate.delay + 350, minFree + 10);
+      a.notices.push(
+        candidate.frozenTurns > 0
+          ? `${candidate.nickname} está congelado! (${candidate.frozenTurns} turno restante)`
+          : `${candidate.nickname} perdeu o 2º turno e descongelou!`,
+      );
+      from = next;
+    }
+  }
+
+  /**
    * Próximo jogador: menor delay entre os vivos. Empate vai para quem está mais longe de quem acabou de
    * agir na ordem de slots, então o mesmo jogador só repete se for o único vivo.
    */
-  private pickNextIndex(a: ActiveMatch, fromIndex: number): number {
+  private pickNextIndex(a: ActiveMatch, fromIndex: number, skipped: ReadonlySet<number> = new Set()): number {
     const n = a.turnOrder.length;
     let best = -1;
     let bestKey: [number, number] = [Infinity, Infinity];
     for (let i = 0; i < n; i++) {
+      if (skipped.has(i)) continue;
       const p = this.playerById(a.turnOrder[i]);
       if (!p || !p.alive) continue;
       const key: [number, number] = [p.delay, (i - fromIndex - 1 + 2 * n) % n];
@@ -1028,7 +1158,12 @@ export class MatchManager {
 
   private copyPlayers(): MatchPlayerState[] {
     return this.active
-      ? this.active.players.map((p) => ({ ...p, items: { ...p.items }, armedItems: [...p.armedItems] }))
+      ? this.active.players.map((p) => ({
+          ...p,
+          items: { ...p.items },
+          armedItems: [...p.armedItems],
+          combatItems: [...p.combatItems],
+        }))
       : [];
   }
 

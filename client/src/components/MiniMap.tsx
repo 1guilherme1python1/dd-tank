@@ -49,8 +49,13 @@ export default function MiniMap({ state, layer, localPlayerId }: Props) {
     }
     ctx.drawImage(layer.canvas, 0, 0, WORLD_WIDTH, WORLD_HEIGHT, 0, 0, W, H);
 
+    const viewer = state.players.find((q) => q.playerId === localPlayerId) ?? null;
     for (const p of state.players) {
       if (!p.alive) continue;
+      // Invisível some do minimapa para inimigos (o próprio jogador e aliados continuam vendo).
+      const friendly =
+        viewer !== null && (p.playerId === viewer.playerId || (viewer.team !== null && p.team === viewer.team));
+      if (p.invisibleTurns > 0 && !friendly) continue;
       const x = Math.round((p.x / WORLD_WIDTH) * W);
       const y = Math.round((p.y / WORLD_HEIGHT) * H);
       // Bloco 4×4: contorno escuro de 1 px e miolo na cor do jogador.

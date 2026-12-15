@@ -326,6 +326,60 @@ function drawPixelShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, 
   }
 }
 
+/** Invisível visto por aliado ou pelo próprio jogador: translúcido, não some. */
+const GHOST_ALPHA = 0.38;
+
+/** Texto pequeno com contorno escuro, para as etiquetas CONGELADO e INVISÍVEL. */
+function drawTag(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  color: string,
+  baseline: CanvasTextBaseline,
+): void {
+  ctx.font = "bold 11px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = baseline;
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "rgba(15,23,42,0.9)";
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+/** Anel tracejado lilás e ciano em volta de quem está invisível (só visível para aliados). */
+function drawGhostRing(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  ctx.beginPath();
+  ctx.arc(x, y, R + 9, 0, TAU);
+  ctx.setLineDash([3, 4]);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "#c084fc";
+  ctx.stroke();
+  ctx.lineDashOffset = 3.5;
+  ctx.strokeStyle = "#67e8f9";
+  ctx.stroke();
+  ctx.lineDashOffset = 0;
+  ctx.setLineDash([]);
+}
+
+/** Bloco de gelo translúcido em volta do personagem congelado, com brilhos em pixel. */
+function drawIceBlock(ctx: CanvasRenderingContext2D, x: number, topY: number, feetY: number): void {
+  const left = x - R - 10;
+  const top = topY - 6;
+  const w = 2 * (R + 10);
+  const h = feetY - top + 8;
+  ctx.fillStyle = "rgba(186,230,253,0.38)";
+  ctx.fillRect(left, top, w, h);
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "#7dd3fc";
+  ctx.strokeRect(left, top, w, h);
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  ctx.fillRect(left + 4, top + 4, 6, 6);
+  ctx.fillRect(left + 12, top + 4, 3, 3);
+  ctx.fillRect(left + w - 10, top + h - 14, 4, 4);
+}
+
 function drawPlayer(
   ctx: CanvasRenderingContext2D,
   p: MatchPlayerState,
@@ -333,6 +387,7 @@ function drawPlayer(
   isActive: boolean,
   nowMs: number,
   d: PlayerDraw,
+  ghost: boolean,
 ): void {
   const { x, y } = p;
   const dir = p.facing === "right" ? 1 : -1;
@@ -341,7 +396,7 @@ function drawPlayer(
   const topY = d.sprite ? feetY - d.sprite.height : y - R;
 
   ctx.save();
-  if (!p.connected) ctx.globalAlpha = 0.45;
+  ctx.globalAlpha = (p.connected ? 1 : 0.45) * (ghost ? GHOST_ALPHA : 1);
 
   if (isLocal) {
     ctx.beginPath();
@@ -393,6 +448,8 @@ function drawPlayer(
     drawProceduralBody(ctx, p, dir, d.tilt);
   }
   drawCannon(ctx, p, dir, d);
+  if (ghost) drawGhostRing(ctx, x, y);
+  if (p.frozenTurns > 0) drawIceBlock(ctx, x, topY, feetY);
 
   // Apelido e barra de HP ficam sempre na horizontal, fora da rotação.
   const nameY = barY - 4;
@@ -418,6 +475,9 @@ function drawPlayer(
   ctx.strokeStyle = p.team ? p.color : "#0f172a";
   ctx.lineWidth = p.team ? 2 : 1;
   ctx.strokeRect(barX, barY, barWidth, barHeight);
+
+  if (p.frozenTurns > 0) drawTag(ctx, `CONGELADO (${p.frozenTurns})`, x, barY - 20, "#e0f2fe", "bottom");
+  if (ghost) drawTag(ctx, `INVISÍVEL (${p.invisibleTurns})`, x, feetY + 16, "#e9d5ff", "top");
 
   if (!p.connected) {
     ctx.font = "600 11px system-ui, sans-serif";
@@ -614,6 +674,14 @@ function drawProjectile(ctx: CanvasRenderingContext2D, shot: ShotAnim, now: numb
     ctx.lineWidth = 4;
     ctx.strokeStyle = "rgba(224,242,254,0.85)";
     ctx.stroke();
+  } else if (projectile.kind === "ice") {
+    // Gelo: rastro de flocos azuis em blocos de 4 px, alternando dois tons.
+    for (const [i, p] of trail.entries()) {
+      ctx.globalAlpha = 0.75;
+      ctx.fillStyle = i % 2 ? "#e0f2fe" : "#38bdf8";
+      ctx.fillRect(snap(p.x) - PIXEL / 2, snap(p.y) - PIXEL / 2, PIXEL, PIXEL);
+    }
+    ctx.globalAlpha = 1;
   } else if (projectile.kind !== "teleport") {
     // Tiros: rastro de blocos quadrados, laranja (ou vermelho com +50% de dano).
     ctx.fillStyle = projectile.kind === "boosted" ? "#fb923c" : "#fed7aa";
@@ -658,6 +726,12 @@ function drawProjectile(ctx: CanvasRenderingContext2D, shot: ShotAnim, now: numb
     ctx.lineWidth = 2;
     ctx.fill();
     ctx.stroke();
+  } else if (projectile.kind === "ice") {
+    // Cristal de gelo: disco azul claro com núcleo branco, sem a bala de canhão.
+    pixelDisc(ctx, head.x, head.y, PROJECTILE_RADIUS + 3, [
+      [0.45, "#ffffff"],
+      [1, "#38bdf8"],
+    ]);
   } else {
     if (power) {
       // Munição do Power: ~50% maior, núcleo incandescente e halo de fogo que oscila.
@@ -976,13 +1050,19 @@ export function renderArena(
   for (const player of state.players) {
     if (!player.alive && player.y <= WORLD_HEIGHT) drawDeadMarker(ctx, player);
   }
+  const viewer = state.players.find((p) => p.playerId === localPlayerId) ?? null;
   for (const player of state.players) {
     if (!player.alive) continue;
+    // Invisível: inimigo não aparece nada (nem aura, nem nome). Aliado e o próprio jogador veem translúcido.
+    const ghost = player.invisibleTurns > 0;
+    const friendly =
+      viewer !== null && (player.playerId === viewer.playerId || (viewer.team !== null && player.team === viewer.team));
+    if (ghost && !friendly) continue;
     const draw = poseFor(player, nowMs, effects, assets);
     const isLocal = player.playerId === localPlayerId;
     const isActive = player.playerId === state.activePlayerId && state.turnPhase === "AIMING";
     if (player.powerArmed) drawPowerAura(ctx, player, nowMs);
-    drawPlayer(ctx, player, isLocal, isActive, nowMs, draw);
+    drawPlayer(ctx, player, isLocal, isActive, nowMs, draw, ghost);
     drawHitFlash(ctx, player, effects);
   }
 

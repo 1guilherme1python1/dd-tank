@@ -154,6 +154,8 @@ export function useMatchState() {
 
     const onTurn = (turn: MatchTurnChangedPayload) => {
       effects.flush();
+      // Um 2º turno perdido termina o congelamento sem disparo: o gelo estilhaça aqui.
+      effects.observeFrozen(turn.players, performance.now());
       setSnapshot((prev) =>
         prev
           ? {

@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
  * osciladores, ruído filtrado e envelopes. Qualquer falha vira silêncio, nunca exceção.
  */
 
-export type ShootKind = "standard" | "boosted" | "teleport";
+export type ShootKind = "standard" | "boosted" | "teleport" | "ice";
 export type ExplosionKind = "standard" | "boosted";
 export type MatchOutcome = "win" | "loss" | "draw";
 
@@ -310,12 +310,44 @@ export function playHeal(): void {
   });
 }
 
+/** Invisibilidade: sopro que some para o alto, com um brilho agudo no fim. */
+export function playInvisibility(): void {
+  play((g, t) => {
+    noise(g, t, { dur: 0.6, gain: 0.2, filter: "bandpass", sweep: [[2400, 0], [300, 0.6]], q: 1.5 });
+    tone(g, t, { type: "sine", at: 0.45, dur: 0.35, hz: 1568, to: 2093, gain: 0.08 });
+  });
+}
+
+/** Congelar: estalo de gelo e tinido descendente. */
+export function playFreeze(): void {
+  play((g, t) => {
+    noise(g, t, { dur: 0.12, gain: 0.3, filter: "highpass", sweep: [[3000, 0], [6000, 0.1]], q: 0.8 });
+    tone(g, t, { type: "sine", at: 0.05, dur: 0.4, hz: 2093, to: 1174.7, gain: 0.1 });
+  });
+}
+
+/** Gelo quebrando: estilhaços agudos. */
+export function playIceBreak(): void {
+  play((g, t) => {
+    noise(g, t, { dur: 0.35, gain: 0.45, filter: "highpass", sweep: [[2500, 0], [5000, 0.12]], q: 0.7 });
+    [1864.7, 1396.9, 1046.5].forEach((hz, i) =>
+      tone(g, t, { type: "triangle", at: 0.06 + i * 0.05, dur: 0.22, hz, gain: 0.07 }),
+    );
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Disparos, explosões e impactos
 // ---------------------------------------------------------------------------
 
 export function playShoot(kind: ShootKind, power = false): void {
   play((g, t) => {
+    if (kind === "ice") {
+      // Cristal de gelo: um tinido leve, sem o thump de canhão.
+      tone(g, t, { type: "sine", dur: 0.2, hz: 1400, to: 2200, gain: 0.1 });
+      noise(g, t, { dur: 0.15, gain: 0.12, filter: "highpass", sweep: [[3000, 0], [5000, 0.1]], q: 0.8 });
+      return;
+    }
     if (power && kind !== "teleport") {
       // Canhão do Power: thump mais grave e um chiado de fogo por cima.
       tone(g, t, { type: "sine", dur: 0.3, hz: 110, to: 45, gain: 0.7 });

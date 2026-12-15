@@ -493,6 +493,38 @@ body {
     transform: rotate(-14deg);
   }
 
+  /* Fundo da arena fora do palco (ultrawide): madeira escura pixelada com vinheta de canto a canto. */
+  .arena-backdrop {
+    background-color: #2a170b;
+    background-image:
+      radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 45%, rgba(8, 4, 2, 0.88) 100%),
+      url("/assets/lobby-wood-tile.jpg");
+    background-size: auto, 256px 256px;
+    background-repeat: no-repeat, repeat;
+  }
+
+  /* Moldura de latão de 4px do palco, com cantos chanfrados. Fica por cima, sem mudar o tamanho. */
+  .arena-frame {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    pointer-events: none;
+    border: 4px solid #c9962e;
+    box-shadow:
+      inset 0 0 0 1px #fde68a,
+      inset 0 0 0 2px #7a4a12;
+    clip-path: polygon(
+      10px 0,
+      calc(100% - 10px) 0,
+      100% 10px,
+      100% calc(100% - 10px),
+      calc(100% - 10px) 100%,
+      10px 100%,
+      0 calc(100% - 10px),
+      0 10px
+    );
+  }
+
   /* Praça em tela cheia: a camada interna mantém 16:9 e cobre a janela inteira (como object-cover),
      então os prédios e o Salão ficam alinhados com a arte em qualquer proporção de tela. */
   .plaza-stage {

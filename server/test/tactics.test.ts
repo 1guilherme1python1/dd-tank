@@ -73,21 +73,21 @@ function setEnergy(match: MatchManager, id: string, value: number): void {
 }
 
 describe("energia compartilhada entre movimento e itens", () => {
-  it("armar um item gasta a energia do item e desarmar devolve", () => {
+  it("ativar uma habilidade de combate gasta a energia dela e não pode ser repetida no turno", () => {
     const { match } = setup(["Ana", "Beto"]);
     const ana = activeId(match);
-    must(match.toggleOrUseItem(ana, "double_shot"));
-    assert.equal(playerOf(match, ana).moveEnergy, 100 - 50);
-    must(match.toggleOrUseItem(ana, "double_shot"));
-    assert.equal(playerOf(match, ana).moveEnergy, 100, "desarmar devolve a energia");
+    must(match.toggleOrUseItem(ana, "attack_plus_1"));
+    assert.equal(playerOf(match, ana).moveEnergy, 100 - 40);
+    assert.equal(errorText(match.toggleOrUseItem(ana, "attack_plus_1")), "Este item já foi usado neste turno.");
+    assert.equal(playerOf(match, ana).moveEnergy, 60);
   });
 
-  it("sem energia suficiente, o item é recusado com a mensagem clara", () => {
+  it("sem energia suficiente, a habilidade de combate é recusada com a mensagem clara", () => {
     const { match } = setup(["Ana", "Beto"]);
     const ana = activeId(match);
-    setEnergy(match, ana, 40);
-    assert.equal(errorText(match.toggleOrUseItem(ana, "double_shot")), "Energia insuficiente para este item.");
-    assert.equal(playerOf(match, ana).moveEnergy, 40);
+    setEnergy(match, ana, 39);
+    assert.equal(errorText(match.toggleOrUseItem(ana, "attack_plus_1")), "Energia insuficiente para este item.");
+    assert.equal(playerOf(match, ana).moveEnergy, 39);
   });
 
   it("o Kit Médico custa 50 de energia e cura", () => {
@@ -108,19 +108,19 @@ describe("delay: ordem dinâmica de turnos", () => {
     const { match, clock } = setup(["Ana", "Beto"]);
     const ana = activeId(match);
     const beto = otherId(match, ana);
-    must(match.toggleOrUseItem(ana, "double_shot"));
-    must(match.toggleOrUseItem(ana, "damage_boost"));
-    assert.equal(playerOf(match, ana).moveEnergy, 10);
+    must(match.toggleOrUseItem(ana, "attack_plus_1"));
+    must(match.toggleOrUseItem(ana, "power_50"));
+    assert.equal(playerOf(match, ana).moveEnergy, 25);
 
     must(match.fire(ana, { power: 30, angle: 60 }));
     clock.advance(10_000);
-    // Tiro base 200 + +1 Tiro 120 + +50% Dano 100 = 420. Nada de movimento: sem parcela.
-    assert.equal(playerOf(match, ana).delay, 420);
+    // Tiro base 200 + Ataque +1 100 + Power +50% 85 = 385. Nada de movimento: sem parcela.
+    assert.equal(playerOf(match, ana).delay, 385);
     assert.equal(activeId(match), beto);
     assert.equal(stateOf(match).isExtraTurn, false);
 
     must(match.passTurn(beto));
-    assert.equal(activeId(match), beto, "Beto (delay 100) joga de novo, pois Ana está com 420");
+    assert.equal(activeId(match), beto, "Beto (delay 100) joga de novo, pois Ana está com 385");
     assert.equal(stateOf(match).isExtraTurn, true);
   });
 

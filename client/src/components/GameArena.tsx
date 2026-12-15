@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AVAILABLE_MAPS,
+  COMBAT_ITEM_IDS,
   MAX_MOVE_ENERGY,
+  ITEM_DELAY_COSTS,
   ITEM_ENERGY_COSTS,
+  isTacticalItem,
   type Facing,
   type ItemId,
   type MatchWinner,
@@ -15,6 +18,7 @@ import {
   playAimTick,
   playCountdownTick,
   playFootstep,
+  playInvisibility,
   playItemToggle,
   playMatchEnd,
   playMatchStart,
@@ -38,6 +42,7 @@ import PowerMedal from "./PowerMedal";
 import Scoreboard from "./Scoreboard";
 import SoundControl from "./SoundControl";
 import TerrainCanvas from "./TerrainCanvas";
+import { STAGE_HEIGHT, STAGE_WIDTH, useStageScale } from "../lib/useStageScale";
 
 const TEAM_NAME: Record<TeamColor, string> = { RED: "Time Vermelho", BLUE: "Time Azul" };
 const TEAM_TAG: Record<TeamColor, { label: string; color: string }> = {
@@ -90,18 +95,6 @@ function ThinBar({ label, value, max, fill }: { label: string; value: number; ma
   );
 }
 
-/** Slot bloqueado: cadeado pixel art em moldura de latão apagada. */
-function LockedSlot() {
-  return (
-    <div
-      aria-hidden="true"
-      className="flex h-[48px] w-[48px] items-center justify-center border-2 border-dashed border-[#7a4a10] bg-[#1a0d07] opacity-80"
-    >
-      <UiIcon kind="lock" size={24} />
-    </div>
-  );
-}
-
 interface Props {
   room: RoomState;
   me: Player;
@@ -128,6 +121,8 @@ export default function GameArena({
   onLeave,
 }: Props) {
   const { state, layer, clockOffset } = snapshot;
+  const stageRef = useRef<HTMLDivElement>(null);
+  const stageScale = useStageScale(stageRef);
   const [error, setError] = useState<string | null>(null);
   // Pino e número da barra: só o último tiro do PRÓPRIO jogador. Tiros dos outros são ignorados aqui.
   const [myLastPower, setMyLastPower] = useState<number | null>(null);
@@ -168,10 +163,11 @@ export default function GameArena({
       return message;
     });
   const itemAction = (id: ItemId) => {
-    const wasArmed = myPlayer?.armedItems.includes(id) ?? false;
+    const wasOn = (myPlayer?.armedItems ?? []).some((x) => x === id) || (myPlayer?.combatItems ?? []).some((x) => x === id);
     return actions.toggleItem(id).then((message) => {
       // Kit Médico tem som próprio, tocado quando a cura chega pelo servidor.
-      if (!message && id !== "heal") playItemToggle(!wasArmed);
+      if (!message && id === "invisible") playInvisibility();
+      else if (!message && id !== "heal") playItemToggle(!wasOn);
       return message;
     });
   };
@@ -265,31 +261,45 @@ export default function GameArena({
       ? "Disparo em andamento..."
       : "Partida encerrada";
 
+  // Avisos do lance (congelado, gelo quebrado, descongelou) aparecem na linha de turno.
+  const thawLine = state.notices.length > 0 ? state.notices.join(" • ") : null;
+
   const toggleItem = (id: ItemId) => void run(itemAction(id));
   const myStats = state.stats.find((s) => s.playerId === me.id) ?? null;
   const rematchReason = rematchBlockReason(room);
-  const items = myPlayer?.items ?? { double_shot: 0, damage_boost: 0, teleport: 0, heal: 0 };
-  const armed = myPlayer?.armedItems ?? [];
+  const items = myPlayer?.items ?? { teleport: 0, heal: 0, ice: 0, invisible: 0 };
+  const armed: readonly ItemId[] = myPlayer?.armedItems ?? [];
+  const combat: readonly ItemId[] = myPlayer?.combatItems ?? [];
+  // Durante o carregamento da força não dá para ativar item (o servidor também recusa fora da fase AIMING).
+  const charging = charge.startedAt !== null;
   const healedThisTurn = myPlayer?.healedThisTurn ?? false;
   const hp = myPlayer?.hp ?? 0;
   const maxHp = myPlayer?.maxHp ?? 0;
   const energy = myPlayer?.moveEnergy ?? 0;
   // Falta energia para armar o item (desarmar sempre pode).
-  const lacksEnergy = (id: ItemId) => !armed.includes(id) && energy < ITEM_ENERGY_COSTS[id];
-  const itemUsable = (id: ItemId) =>
-    id === "heal" ? items.heal > 0 && !healedThisTurn && hp < maxHp : items[id] > 0;
-  const itemSlot = (id: ItemId, size: "sm" | "md") => (
+  // Falta energia para ativar o item (desarmar ou ver um item já usado nunca bloqueia).
+  const lacksEnergy = (id: ItemId) =>
+    !armed.includes(id) && !combat.includes(id) && energy < ITEM_ENERGY_COSTS[id];
+  const itemUsable = (id: ItemId): boolean => {
+    if (id === "heal") return items.heal > 0 && !healedThisTurn && hp < maxHp;
+    if (isTacticalItem(id)) return items[id] > 0;
+    return true;
+  };
+  const itemSlot = (id: ItemId, size: "sm" | "md", keyCorner: "left" | "right" = "left") => (
     <ItemSlot
       key={id}
       id={id}
-      count={items[id]}
+      count={isTacticalItem(id) ? items[id] : undefined}
       armed={armed.includes(id)}
+      active={combat.includes(id)}
       usable={itemUsable(id)}
       energyCost={ITEM_ENERGY_COSTS[id]}
+      delayCost={ITEM_DELAY_COSTS[id]}
       lacksEnergy={lacksEnergy(id)}
-      disabled={!controlsEnabled}
+      disabled={!controlsEnabled || charging}
       onToggle={() => toggleItem(id)}
       size={size}
+      keyCorner={keyCorner}
     />
   );
 
@@ -304,9 +314,13 @@ export default function GameArena({
   const myHpRatio = maxHp > 0 ? Math.max(0, hp / maxHp) : 0;
 
   return (
-    // Palco 16:9 que cabe na janela inteira: nunca gera rolagem vertical.
-    <div className="relative aspect-video w-[min(100vw,calc(100vh*16/9),1440px)] overflow-hidden bg-[#140a05] text-amber-50 select-none">
-      {/* Mapa preenchendo o palco */}
+    // Palco 16:9 que ocupa a maior área possível da janela, sem limite de tamanho.
+    <div
+      ref={stageRef}
+      className="relative overflow-hidden bg-[#140a05] text-amber-50 select-none"
+      style={{ width: "min(100vw, calc(100dvh * 16 / 9))", height: "min(100dvh, calc(100vw * 9 / 16))" }}
+    >
+      {/* Mapa preenchendo o palco (o canvas escala direto, com pixels nítidos) */}
       <div className="absolute inset-0">
         <TerrainCanvas
           state={state}
@@ -316,6 +330,13 @@ export default function GameArena({
           effects={effects}
         />
       </div>
+
+      {/* Camada do HUD: desenhada em 1600×900 e escalada inteira, então cards, barras, itens e
+          minimapa crescem juntos. Cliques continuam certos: o navegador já aplica o transform. */}
+      <div
+        className="absolute left-0 top-0 origin-top-left"
+        style={{ width: STAGE_WIDTH, height: STAGE_HEIGHT, transform: `scale(${stageScale})` }}
+      >
 
       {/* Topo esquerdo: retrato do jogador, nome, HP e os demais jogadores */}
       <div className="pointer-events-none absolute left-3 top-3 z-10 flex w-[220px] flex-col gap-2">
@@ -380,7 +401,10 @@ export default function GameArena({
             {!windDisabled && wind > 0 && <UiIcon kind="arrow-right" size={20} />}
           </div>
         </div>
-        <p className="pixel-label pixel-panel-soft whitespace-nowrap px-3 py-0.5 text-[13px] text-amber-100">{turnLine}</p>
+        <p className="pixel-label pixel-panel-soft whitespace-nowrap px-3 py-0.5 text-[13px] text-amber-100">
+          {turnLine}
+          {thawLine && <span className="ml-2 text-sky-200">• {thawLine}</span>}
+        </p>
         <span
           className={`pixel-font text-[34px] leading-none ${urgent ? "pixel-urgent" : "text-amber-100"}`}
           style={{ textShadow: THICK_OUTLINE }}
@@ -430,11 +454,9 @@ export default function GameArena({
             Sair
           </PixelButton>
         </div>
-        <div className="pointer-events-auto flex flex-col gap-2">
-          {itemSlot("double_shot", "md")}
-          {itemSlot("damage_boost", "md")}
-          <LockedSlot />
-          <LockedSlot />
+        {/* Habilidades de combate 1–8, empilhadas: sem estoque, uma vez por turno. */}
+        <div className="pointer-events-auto flex flex-col gap-1">
+          {COMBAT_ITEM_IDS.map((id) => itemSlot(id, "sm", "right"))}
         </div>
       </div>
 
@@ -461,6 +483,8 @@ export default function GameArena({
           <div className="flex items-center gap-2">
             {itemSlot("teleport", "sm")}
             {itemSlot("heal", "sm")}
+            {itemSlot("ice", "sm")}
+            {itemSlot("invisible", "sm")}
             <div className="ml-1 flex items-center gap-1.5">
               <PixelButton
                 tone="wood"
@@ -482,7 +506,7 @@ export default function GameArena({
               </PixelButton>
             </div>
             <p className="pixel-label ml-auto text-right text-[12px] leading-snug text-amber-50/90 pixel-outline">
-              A/D mover · W/S mira · Espaço atirar · P passar · 1–4 itens · B/clique POWER
+              A/D mover · W/S mira · Espaço atirar · P passar · 1-8 COMBATE · Z X C V ITENS · B POWER
             </p>
           </div>
           <PowerBar startedAt={charge.startedAt} myLastPower={myLastPower} />
@@ -553,6 +577,10 @@ export default function GameArena({
           </div>
         </div>
       )}
+      </div>
+
+      {/* Moldura de latão chanfrada por cima do palco (não ocupa espaço, não muda a proporção) */}
+      <div className="arena-frame" aria-hidden="true" />
     </div>
   );
 }

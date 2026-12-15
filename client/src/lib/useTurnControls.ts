@@ -44,7 +44,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
 }
 
-/** Teclado do turno: A/D (ou setas) andam, W/S (ou setas) mudam a mira, P passa a vez, 1-4 usam itens. */
+/** Teclado do turno: A/D (ou setas) andam, W/S (ou setas) mudam a mira, P passa a vez, 1-6 usam itens. */
 export function useTurnControls({
   enabled,
   aimAngle,
@@ -105,9 +105,10 @@ export function useTurnControls({
         report(latest.current.activatePower());
         return;
       }
-      // 1 a 4 usam itens, mas não quando o foco está num campo de texto.
+      // 1–8 (combate) e Z X C V (táticos) usam itens. Não com Ctrl/Alt/Meta (Ctrl+C etc.) nem em campo de texto.
       const item = itemForKey(key);
-      if (item && !event.repeat && !isTypingTarget(event.target)) {
+      const withModifier = event.ctrlKey || event.altKey || event.metaKey;
+      if (item && !event.repeat && !withModifier && !isTypingTarget(event.target)) {
         report(latest.current.toggleItem(item));
       }
     };

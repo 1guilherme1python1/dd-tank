@@ -4,7 +4,7 @@ import {
   DEFAULT_ITEM_CHARGES,
   GAME_MODES,
   ITEM_CATALOG,
-  ITEM_IDS,
+  TACTICAL_ITEM_IDS,
   TURN_TIME_OPTIONS,
   type GameMode,
   type MatchConfig,
@@ -124,11 +124,11 @@ export default function ConfigPanel({ config, editable, onChange }: Props) {
         </Field>
       )}
 
-      {/* Mochila: os 4 itens do catálogo com a carga inicial de cada um. */}
+      {/* Mochila: todos os itens do catálogo com a carga inicial de cada um. */}
       <div className="flex flex-col gap-2 border-t-2 border-[#1b0d06] pt-3">
         <span className="font-label text-[13px] uppercase tracking-wide text-[#e9d3a6]/90">Mochila</span>
-        <div className="grid grid-cols-4 gap-2">
-          {ITEM_IDS.map((id) => {
+        <div className="grid grid-cols-3 gap-2">
+          {TACTICAL_ITEM_IDS.map((id) => {
             const info = ITEM_CATALOG[id];
             return (
               <div

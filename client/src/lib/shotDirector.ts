@@ -6,6 +6,7 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
   type MapId,
+  type MatchPlayerState,
   type MatchShotFiredPayload,
   type ResolvedProjectile,
 } from "@ddtank/shared";
@@ -14,6 +15,8 @@ import {
   playDamageHit,
   playExplosion,
   playFallAbyss,
+  playFreeze,
+  playIceBreak,
   playShoot,
   playPowerBoom,
   playTeleportArrive,
@@ -39,6 +42,7 @@ export const DEBRIS_GRAVITY = 1400;
 
 const TELEPORT_RING_COLOR = "#67e8f9";
 const HEAL_COLOR = "#86efac";
+const ICE_COLOR = "#bae6fd";
 
 /** Cores dos detritos por mapa: grama/terra, arenito/rocha, musgo/pedra. */
 const DEBRIS_COLORS: Record<MapId, string[]> = {
@@ -101,6 +105,8 @@ interface Flight {
 export class ShotDirector {
   private flights: Flight[] = [];
   private fx: Fx[] = [];
+  /** Último congelamento visto por jogador (para detectar quando o gelo quebra ou termina). */
+  private readonly frozen = new Map<string, number>();
   private mapId: MapId = "meadow";
   private readonly apply: (projectile: ResolvedProjectile) => void;
 
@@ -200,7 +206,37 @@ export class ShotDirector {
 
   private land(projectile: ResolvedProjectile, now: number, power: boolean): void {
     this.apply(projectile);
+    this.observeFrozen(projectile.playersAfter, now);
     this.spawnEffects(projectile, now, power);
+  }
+
+  /**
+   * Compara o congelamento de cada jogador com o último que foi visto. Quando um jogador sai de
+   * `frozenTurns > 0` para 0 (gelo quebrado por dano ou 2º turno perdido), estilhaça o gelo.
+   */
+  observeFrozen(players: readonly MatchPlayerState[], now: number): void {
+    for (const p of players) {
+      const before = this.frozen.get(p.playerId) ?? 0;
+      if (before > 0 && p.frozenTurns === 0) this.shatterIce(p.x, p.y, now);
+      this.frozen.set(p.playerId, p.frozenTurns);
+    }
+  }
+
+  /** Estilhaços azul-claros e brancos em volta do personagem, com o som de cristal quebrando. */
+  private shatterIce(x: number, y: number, now: number): void {
+    for (let i = 0; i < 14; i++) {
+      const angle = (i / 14) * Math.PI * 2;
+      this.fx.push({
+        kind: "spark",
+        x,
+        y,
+        dx: Math.cos(angle) * 26,
+        dy: Math.sin(angle) * 26 - 8,
+        color: i % 2 ? "#ffffff" : "#bae6fd",
+        at: now,
+      });
+    }
+    playIceBreak();
   }
 
   private spawnEffects(projectile: ResolvedProjectile, now: number, power: boolean): void {
@@ -222,6 +258,39 @@ export class ShotDirector {
           at: now,
         });
       }
+      return;
+    }
+
+    if (kind === "ice") {
+      // Gelo: sem explosão nem dano. Cristais se espalham e quem ficou congelado recebe o aviso.
+      if (impact.type === "OUT_OF_BOUNDS") return;
+      this.fx.push({ kind: "ring", x: impact.x, y: impact.y, color: ICE_COLOR, at: now });
+      for (let i = 0; i < 16; i++) {
+        const angle = (i / 16) * Math.PI * 2;
+        this.fx.push({
+          kind: "spark",
+          x: impact.x,
+          y: impact.y,
+          dx: Math.cos(angle) * 34,
+          dy: Math.sin(angle) * 34,
+          color: i % 2 ? ICE_COLOR : "#38bdf8",
+          at: now,
+        });
+      }
+      playIceBreak();
+      const frozen = playersAfter.filter((p) => p.alive && p.frozenTurns > 0);
+      for (const p of frozen) {
+        this.fx.push({
+          kind: "float",
+          x: clampX(p.x),
+          y: clampY(p.y - PLAYER_RADIUS - 28),
+          text: "CONGELADO!",
+          color: "#7dd3fc",
+          critical: true,
+          at: now,
+        });
+      }
+      if (frozen.length > 0) playFreeze();
       return;
     }
 

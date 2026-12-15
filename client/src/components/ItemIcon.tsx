@@ -4,37 +4,63 @@ import type { ItemId } from "@ddtank/shared";
 const K = "#1a0d06";
 const Y = "#fde047";
 const G = "#f59e0b";
-const S = "#94a3b8";
 const R = "#ef4444";
-const RH = "#fecaca";
 const W = "#f8fafc";
 const C = "#38bdf8";
-const O = "#fb923c";
-const BR = "#a16207";
 
 /** Um retângulo na grade 16×16: x, y, largura, altura (inteiros) e cor. */
 type Px = readonly [number, number, number, number, string];
 
-/** Dois projéteis dourados com rastro. */
-const DOUBLE_SHOT: Px[] = [
-  ...[3, 9].flatMap((bx): Px[] => [
-    [bx - 1, 1, 6, 9, K],
-    [bx, 2, 4, 5, Y],
-    [bx, 7, 4, 2, S],
-    [bx + 1, 2, 1, 1, "#fff7c2"],
-    [bx + 1, 11, 2, 2, O],
-  ]),
-];
+/** Alfabeto 3×5 mínimo para os rótulos das habilidades de combate (+, x, P e dígitos). */
+const GLYPHS: Record<string, readonly string[]> = {
+  "0": ["111", "101", "101", "101", "111"],
+  "1": ["010", "110", "010", "010", "111"],
+  "2": ["111", "001", "111", "100", "111"],
+  "3": ["111", "001", "111", "001", "111"],
+  "4": ["101", "101", "111", "001", "001"],
+  "5": ["111", "100", "111", "001", "111"],
+  "6": ["111", "100", "111", "101", "111"],
+  "7": ["111", "001", "010", "010", "010"],
+  "8": ["111", "101", "111", "101", "111"],
+  "9": ["111", "101", "111", "001", "111"],
+  "+": ["000", "010", "111", "010", "000"],
+  x: ["000", "101", "010", "101", "000"],
+  P: ["110", "101", "110", "100", "100"],
+};
 
-/** Bomba com pavio e faísca: +50% de dano. */
-const DAMAGE_BOOST: Px[] = [
-  [3, 6, 10, 9, K],
-  [4, 7, 8, 7, R],
-  [5, 8, 2, 2, RH],
-  [9, 4, 1, 3, BR],
-  [10, 1, 2, 2, Y],
-  [11, 2, 1, 1, "#fff7c2"],
-];
+/** Escreve um rótulo centralizado na grade 16×16 (linhas 5 a 9), uma cor só. */
+function label(text: string, color: string): Px[] {
+  const chars = [...text];
+  const width = chars.reduce((sum, ch) => sum + (GLYPHS[ch]?.[0].length ?? 0), 0) + (chars.length - 1);
+  let x = Math.floor((16 - width) / 2);
+  const out: Px[] = [];
+  for (const ch of chars) {
+    const rows = GLYPHS[ch] ?? [];
+    rows.forEach((row, ry) => {
+      [...row].forEach((bit, cx) => {
+        if (bit === "1") out.push([x + cx, 5 + ry, 1, 1, color]);
+      });
+    });
+    x += (rows[0]?.length ?? 0) + 1;
+  }
+  return out;
+}
+
+/** Placa de habilidade de combate: moldura escura, fundo colorido e rótulo dourado. */
+function combatPlate(text: string, fill: string): Px[] {
+  return [
+    [0, 0, 16, 16, K],
+    [1, 1, 14, 14, fill],
+    [1, 1, 14, 1, "#fff7c2"],
+    ...label(text, Y),
+  ];
+}
+
+/** Habilidades de combate (barra lateral): +2, +1, x3 e Power de 50% a 10%. */
+const ATTACK_PLUS_2: Px[] = combatPlate("+2", "#c2410c");
+const ATTACK_PLUS_1: Px[] = combatPlate("+1", "#b45309");
+const TRIDENT_X3: Px[] = combatPlate("x3", "#0e7490");
+const POWER_PLATE = (percent: number): Px[] => combatPlate(`P${percent}`, "#6d28d9");
 
 /** Aviãozinho de papel voando para cima, com rastro ciano. */
 const TELEPORT: Px[] = [
@@ -55,6 +81,37 @@ const HEAL: Px[] = [
   [5, 7, 6, 2, R],
 ];
 
+/** Cristal de gelo azul: losango com faceta central e brilho. */
+const ICE_HALF = [1, 2, 3, 4, 5, 5, 6, 6, 5, 5, 4, 3, 2, 1];
+const ICE_LIGHT = "#bae6fd";
+const ICE_DARK = "#0284c7";
+const ICE: Px[] = [
+  ...ICE_HALF.map((h, i): Px => [8 - h - 1, 1 + i, 2 * h + 2, 1, K]),
+  ...ICE_HALF.flatMap((h, i): Px[] => {
+    const y = 1 + i;
+    const row: Px[] = [[8 - h, y, 2 * h, 1, C]];
+    if (h >= 3) row.push([8 - h, y, 2, 1, ICE_LIGHT]);
+    return row;
+  }),
+  [7, 3, 1, 8, ICE_DARK],
+];
+
+/** Fantasma lilás: contorno escuro, corpo, olhos e barra de brilho. Some para os inimigos. */
+const GHOST_BODY = "#c084fc";
+const GHOST_LIGHT = "#e9d5ff";
+const GHOST_DARK = "#6b21a8";
+const INVISIBLE: Px[] = [
+  [4, 1, 8, 1, K],
+  [3, 2, 1, 10, K],
+  [12, 2, 1, 10, K],
+  [4, 2, 8, 10, GHOST_BODY],
+  [5, 3, 2, 1, GHOST_LIGHT],
+  [6, 5, 1, 2, GHOST_DARK],
+  [9, 5, 1, 2, GHOST_DARK],
+  ...[4, 6, 8, 10].map((x): Px => [x, 12, 1, 1, GHOST_BODY]),
+  ...[3, 5, 7, 9, 11].map((x): Px => [x, 12, 1, 1, K]),
+];
+
 /** Cadeado dourado com argola: slots bloqueados. */
 const LOCK: Px[] = [
   [4, 0, 8, 2, K],
@@ -66,10 +123,18 @@ const LOCK: Px[] = [
 ];
 
 const ICONS: Record<ItemId, Px[]> = {
-  double_shot: DOUBLE_SHOT,
-  damage_boost: DAMAGE_BOOST,
+  attack_plus_2: ATTACK_PLUS_2,
+  trident_x3: TRIDENT_X3,
+  attack_plus_1: ATTACK_PLUS_1,
+  power_50: POWER_PLATE(50),
+  power_40: POWER_PLATE(40),
+  power_30: POWER_PLATE(30),
+  power_20: POWER_PLATE(20),
+  power_10: POWER_PLATE(10),
   teleport: TELEPORT,
   heal: HEAL,
+  ice: ICE,
+  invisible: INVISIBLE,
 };
 
 /** Seta apontando para a esquerda (1) ou para a direita (-1), em degraus de pixel. */

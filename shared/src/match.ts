@@ -1,5 +1,5 @@
 import type { AvatarId } from "./avatars.js";
-import type { ItemId } from "./items.js";
+import type { CombatItemId, ItemId, ModifierItemId, TacticalItemId } from "./items.js";
 import type { MapId, TeamColor } from "./room.js";
 import type { Crater } from "./terrain.js";
 
@@ -29,10 +29,34 @@ export const AIM_CONE_SPAN = MAX_AIM_ANGLE - MIN_AIM_ANGLE;
 
 /** Energia de movimento (0..MAX_MOVE_ENERGY) gasta por cada item ao ser armado ou usado. */
 export const ITEM_ENERGY_COSTS: Record<ItemId, number> = {
-  double_shot: 50,
-  damage_boost: 40,
+  attack_plus_2: 45,
+  trident_x3: 50,
+  attack_plus_1: 40,
+  power_50: 35,
+  power_40: 30,
+  power_30: 25,
+  power_20: 15,
+  power_10: 10,
   teleport: 60,
   heal: 50,
+  ice: 50,
+  invisible: 40,
+};
+
+/** Delay extra somado ao jogador por cada item usado no turno. Menor delay joga primeiro. */
+export const ITEM_DELAY_COSTS: Record<ItemId, number> = {
+  attack_plus_2: 120,
+  trident_x3: 120,
+  attack_plus_1: 100,
+  power_50: 85,
+  power_40: 70,
+  power_30: 55,
+  power_20: 40,
+  power_10: 30,
+  teleport: 140,
+  heal: 120,
+  ice: 120,
+  invisible: 100,
 };
 
 /** Delay somado ao jogador que age. Menor delay joga primeiro. */
@@ -40,10 +64,6 @@ export const DELAY_COSTS = {
   pass: 100,
   baseShot: 200,
   timeout: 250,
-  doubleShot: 120,
-  damageBoost: 100,
-  teleport: 140,
-  heal: 120,
   powerShot: 150,
   /** Por cada 10 de energia de movimento gasta no turno. */
   movePer10Energy: 2,
@@ -132,9 +152,11 @@ export interface MatchPlayerState {
   moveEnergy: number;
   maxMoveEnergy: number;
   /** Cargas restantes de cada item. */
-  items: Record<ItemId, number>;
-  /** Modificadores armados para o próximo tiro. Subconjunto válido de double_shot, damage_boost e teleport. */
-  armedItems: ItemId[];
+  items: Record<TacticalItemId, number>;
+  /** Avião ou Gelo armados para o próximo tiro (no máximo um). */
+  armedItems: ModifierItemId[];
+  /** Habilidades de combate ativadas neste turno (cada uma só uma vez). Zeram ao trocar de turno. */
+  combatItems: CombatItemId[];
   /** Verdadeiro depois de usar o Kit Médico neste turno. */
   healedThisTurn: boolean;
   /** Delay acumulado: quem tem menos joga primeiro. Começa em 0. */
@@ -146,6 +168,10 @@ export interface MatchPlayerState {
   powerCharges: number;
   /** Power ativado para o próximo tiro deste turno. Só vale com powerCharges cheio. */
   powerArmed: boolean;
+  /** Turnos que ainda serão perdidos pelo Gelo (0, 1 ou 2). Cada vez que a vez chegaria, perde um. */
+  frozenTurns: number;
+  /** Turnos restantes de invisibilidade para inimigos. 0 = visível. */
+  invisibleTurns: number;
 }
 
 /** Estatísticas de um jogador na partida (placar final e MVP). */
@@ -191,6 +217,8 @@ export interface MatchState {
   turnOrderPreview: string[];
   /** Verdadeiro se o jogador da vez também jogou no turno anterior. */
   isExtraTurn: boolean;
+  /** Avisos do lance atual: congelamento, gelo quebrado e descongelamento. Zeram ao começar o próximo disparo ou turno. */
+  notices: string[];
 }
 
 /** Payload de `match:crater`: uma cratera nova e a lista atualizada de personagens. */
@@ -273,7 +301,7 @@ export interface ShotDamageEntry {
 }
 
 /** Tipo de projétil: normal, com +50% de dano, ou avião de teleporte (sem dano nem cratera). */
-export type ProjectileKind = "standard" | "boosted" | "teleport";
+export type ProjectileKind = "standard" | "boosted" | "teleport" | "ice";
 
 /** Um projétil já resolvido pelo servidor. */
 export interface ResolvedProjectile {
@@ -298,6 +326,8 @@ export interface MatchShotFiredPayload {
   shooterId: string;
   /** Verdadeiro se o disparo consumiu o Power: munição maior, explosão reforçada. */
   isPowerShot?: boolean;
+  /** Verdadeiro se o disparo foi o cristal de Gelo: sem dano, congela os inimigos perto do impacto. */
+  isIceShot?: boolean;
   facing: Facing;
   angle: number;
   power: number;

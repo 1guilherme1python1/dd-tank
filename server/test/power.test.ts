@@ -196,11 +196,11 @@ describe("power: disparo", () => {
     const ana = stateOf(match).activePlayerId!;
     setCharges(match, ana, POWER_MAX_CHARGES);
     must(match.activatePower(ana));
-    must(match.toggleOrUseItem(ana, "damage_boost"));
+    must(match.toggleOrUseItem(ana, "power_50"));
     must(match.fire(ana, { power: 30, angle: 60 }));
     const shot = resolveShot(clock, events);
     assert.equal(shot.isPowerShot, true);
-    assert.deepEqual(shot.usedItems, ["damage_boost"]);
+    assert.deepEqual(shot.usedItems, ["power_50"]);
   });
 });
 
