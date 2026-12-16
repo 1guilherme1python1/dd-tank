@@ -2,6 +2,7 @@ import type { ResolvedProjectile } from "@ddtank/shared";
 
 /** Um projétil em voo. startedAt usa performance.now() do cliente (já com o atraso de lançamento). */
 export interface ShotAnim {
+  shooterId: string;
   projectile: ResolvedProjectile;
   startedAt: number;
   /** Munição do Power: maior, com rastro de fogo. */

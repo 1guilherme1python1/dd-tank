@@ -47,6 +47,7 @@ export const DEFAULT_MATCH_CONFIG: MatchConfig = {
 
 /** Jogador como visto por todos. Nunca contém sessionToken ou qualquer segredo. */
 export interface Player {
+  monster?: import("./pve.js").MonsterId;
   experience?: number;
   xpReward?: { matchId: string; gained: number };
   id: string;

@@ -1,5 +1,5 @@
 import type { MatchRecord } from "../src/db/types.js";
-import { EQUIPMENT_IDS, type EquipmentId } from "@ddtank/shared";
+import { STONES, type EquipmentId } from "@ddtank/shared";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
@@ -124,14 +124,36 @@ describe("API da Mochila", () => {
     assert.equal(await api.repo.saveMatch(record("one")), true);
     assert.equal(await api.repo.saveMatch(record("one")), false);
     assert.deepEqual(await api.repo.getLoot(userId), { quantities: {}, chests: ["one"] });
-    assert.equal(await api.repo.openChest("outra-conta", "one"), null);
+    assert.equal(await api.repo.claimChest("outra-conta", "one"), null);
     const [first, retry] = await Promise.all([open("one"), open("one")]);
     assert.equal(first.status, 200);
     assert.deepEqual(first, retry);
-    const itemId: EquipmentId = first.body.itemId;
+    assert.equal(first.body.bundle.gold, 300);
+    assert.equal(first.body.itemId, undefined);
+    assert.deepEqual(first.body.backpack.inventory, []);
+    assert.deepEqual(await api.repo.getLoot(userId), { quantities: {}, chests: [] });
+    const itemId: EquipmentId = "cannon_classic";
     const { slot } = EQUIPMENT_CATALOG[itemId];
-    assert.deepEqual(first.body.backpack.inventory, [itemId]);
-    assert.deepEqual(await api.repo.getLoot(userId), { quantities: { [itemId]: 1 }, chests: [] });
+    const buy = (product: string) =>
+      fetch(api.base + "/shop/buy", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + token },
+        body: JSON.stringify({ product, serial: 0, price: 0, level: 12 }),
+      }).then(json);
+    assert.equal((await buy("invalid")).status, 409);
+    assert.equal((await buy("cloth_knight")).status, 409);
+    assert.equal((await buy(itemId)).status, 409);
+    for (let i = 1; i < 14; i++) {
+      if (i === 13) assert.equal((await buy(itemId)).status, 409);
+      await api.repo.saveMatch(record("shop-" + i));
+      await open("shop-" + i);
+    }
+    const orders = await Promise.all([buy(itemId), buy(itemId)]);
+    assert.deepEqual(orders.map((r) => r.status).sort(), [200, 409]);
+    const bought = orders.find((r) => r.status === 200)!.body;
+    assert.equal(bought.forge.gold, 0);
+    assert.equal(bought.forge.copies[0].level, 0);
+    assert.deepEqual(bought.quantities, { [itemId]: 1 });
     const eq = await json(
       await fetch(`${api.base}/backpack/equip`, {
         method: "PATCH",
@@ -160,20 +182,31 @@ describe("API da Mochila", () => {
     assert.deepEqual(uneq.body.stats, initial.body.stats);
   });
 
-  it("só repete itens após completar a coleção e soma a quantidade", async () => {
+  it("todos recebem moedas e pedras, com bônus só para quem vence", async () => {
     const repo = new InMemoryRepository();
-    for (let i = 0; i <= EQUIPMENT_IDS.length; i++) {
-      await repo.saveMatch(record(String(i)));
-      await repo.openChest(userId, String(i));
-      const { quantities } = await repo.getLoot(userId);
-      assert.equal(Object.keys(quantities).length, Math.min(i + 1, EQUIPMENT_IDS.length));
+    const battle = record("team");
+    battle.participants = (["WIN", "WIN", "LOSS", "LOSS"] as const).map((outcome, i) => ({
+      ...battle.participants[0],
+      outcome,
+      userId: "player" + i,
+    }));
+    await repo.saveMatch(battle);
+    for (const p of battle.participants) {
+      const reward = await repo.claimChest(p.userId, battle.id);
+      assert.ok(reward);
+      assert.equal(reward.bundle.gold, p.outcome === "WIN" ? 500 : 300);
       assert.equal(
-        Object.values(quantities).reduce((a, b) => a + b, 0),
-        i + 1,
+        Object.values(reward.bundle.materials).reduce((a, b) => a + b, 0),
+        3,
       );
+      assert.ok(Object.keys(reward.bundle.materials).every((key) => STONES.some((s) => s === key)));
+      assert.deepEqual(await repo.claimChest(p.userId, battle.id), reward);
+      const state = await repo.getForge(p.userId);
+      assert.equal(state.opened, 1);
+      assert.equal(state.copies.length, 0);
+      assert.equal(state.gold, reward.bundle.gold);
     }
   });
-
   it("rejeita slot inválido ou item incompatível com o slot", async () => {
     const badSlot = await json(
       await fetch(`${api.base}/backpack/equip`, {
@@ -192,5 +225,69 @@ describe("API da Mochila", () => {
       }),
     );
     assert.equal(mismatch.status, 400);
+  });
+
+  it("sorteia no servidor e cobra uma única vez ao repetir uma tentativa", async () => {
+    await api.repo.saveMatch(record("forge"));
+    for (let i = 0; i < 14; i++) {
+      await api.repo.saveMatch(record("forge-extra-" + i));
+      await open("forge-extra-" + i);
+    }
+    const chest = await open("forge");
+    const buy = await json(
+      await fetch(api.base + "/shop/buy", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + token },
+        body: JSON.stringify({ product: "cannon_classic", serial: chest.body.backpack.forge.purchases ?? 0 }),
+      }),
+    );
+    assert.equal(buy.status, 200);
+    const backpack = buy.body;
+    const uid = backpack.forge.copies.at(-1).uid;
+    const attempt = (auth: boolean) =>
+      fetch(api.base + "/backpack/strengthen", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(auth ? { authorization: "Bearer " + token } : {}) },
+        body: JSON.stringify({
+          uid,
+          attempts: 0,
+          stones: ["stone1"],
+          luck: false,
+          protection: false,
+          level: 12,
+          gold: -1000,
+        }),
+      });
+    assert.equal((await attempt(false)).status, 401);
+    const results = await Promise.all([attempt(true), attempt(true)]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+    const state = await api.repo.getForge(userId);
+    assert.equal(state.copies.find((c) => c.uid === uid)?.level, 1);
+    assert.equal(state.gold, backpack.forge.gold - 50);
+    assert.equal(state.materials.stone1, backpack.forge.materials.stone1 - 1);
+  });
+  it("ignora nível enviado pelo cliente na compra e ao equipar", async () => {
+    await api.repo.changeForge(userId, (state) => {
+      state.gold = 360_000;
+      state.copies.push({ uid: "locked", itemId: "bazooka_dragon", level: 7, attempts: 7, failures: 0 });
+    });
+    const before = await api.repo.getForge(userId);
+    const headers = { "content-type": "application/json", authorization: "Bearer " + token };
+    const fake = { experience: 999999, level: 60 };
+    const buy = await fetch(api.base + "/shop/buy", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...fake, product: "bazooka_dragon", serial: before.purchases ?? 0 }),
+    });
+    assert.equal(buy.status, 409);
+    assert.match(await buy.text(), /nível 55/);
+    const wear = await fetch(api.base + "/backpack/equip", {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ ...fake, slot: "weapon", itemId: "bazooka_dragon", uid: "locked" }),
+    });
+    assert.equal(wear.status, 403);
+    assert.match(await wear.text(), /nível 55/);
+    assert.deepEqual(await api.repo.getForge(userId), before);
   });
 });

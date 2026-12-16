@@ -206,8 +206,8 @@ describe("equipamentos na arena", () => {
       match,
       ids: [ana, beto],
     } = ctx;
-    assert.equal(playerOf(match, ana).maxHp, 103);
-    assert.equal(playerOf(match, ana).hp, 103);
+    assert.equal(playerOf(match, ana).maxHp, 104);
+    assert.equal(playerOf(match, ana).hp, 104);
     assert.equal(playerOf(match, ana).maxMoveEnergy, 103);
     assert.equal(playerOf(match, beto).hp, 100);
     assert.equal(playerOf(match, beto).maxMoveEnergy, 100);

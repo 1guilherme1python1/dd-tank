@@ -468,6 +468,14 @@ window.PirateArt = (() => {
         oval(256, 231, 7, 15, gold, edge, 2);
         oval(258, 231, 4, 10, "#542043", edge);
       } else classicProp();
+      const aura = { rare: "#64eaff", epic: "#ec90ff", legendary: "#ffda45" }[selection.weaponRarity];
+      if (aura) {
+        c.shadowColor = aura;
+        c.shadowBlur = 6;
+        twinkle(221, 215, 5, aura);
+        if (selection.weaponRarity !== "rare") twinkle(246, 206, 6, aura);
+        if (selection.weaponRarity === "legendary") twinkle(261, 218, 4, "#fff9cb");
+      }
       c.restore();
     }
     function icon(slot) {
@@ -540,9 +548,9 @@ window.PirateArt = (() => {
       p("M240 227h8M223 227h4M251 225v5", null, "#fef3cc", 0.9);
       p("M204 244Q209 250 217 240", null, "#d69139", 1.5);
     }
-    function supportingHand() {
+    function supportingHand(shadow = true) {
       // Keep the wrist and palm on the same moving layer.
-      softLight(226, 239, 12, 5, "#160a09db");
+      if (shadow) softLight(226, 239, 12, 5, "#160a09db");
       p(
         "M215 244C217 240 217 235 222 236Q225 231 227 235Q232 233 231 238C235 236 236 240 233 244Q229 250 221 251L211 253",
         grad(234, 253, "#ffca95", "#ffe4bf", "#dc8159"),
@@ -825,11 +833,11 @@ window.PirateArt = (() => {
       }
       c.restore();
     }
-    function cuirass() {
+    function cuirass(withShoulder = true) {
       const n = selection.outfit;
       if (!n) return;
       const [hi, mid, low, trim] = metals[n];
-      pauldron(true);
+      if (withShoulder) pauldron(true);
       p("M166 228L177 222Q184 227 192 222L202 228L198 255H166Z", low, edge, 1.6);
       p("M166 241L184 246L201 240L199 248L184 253L166 248Z", enamel(241, 11), edge);
       plate("M165 228L174 224L185 231L195 224L204 229L201 241L184 248L166 241Z", 164, 224, 35, 23, 1.35);
@@ -965,7 +973,7 @@ window.PirateArt = (() => {
         : gear.hair === "hair_aurora"
           ? ["Aurora", "#b3fff8", "#1fb9bb", "#362273", "#eaffcf"]
           : tones[selection.tone];
-    function hairLayer(front) {
+    function hairLayer(front, continuous = false) {
       const { style } = selection;
       const [, top, mid, dark, shine] = hairColors;
       const hair = grad(145, 213, top, mid, dark);
@@ -1013,7 +1021,10 @@ window.PirateArt = (() => {
         "Q225 192 214 199Q217 187 205 177Q197 191 171 192L180 184Q163 190 166 208Q151 198 154 183Z",
         "L221 208L214 197L212 188L205 188L202 178L200 188L178 190L175 182L174 190L168 191L164 211Q151 205 150 185Z",
       ];
-      p(crown + ends[style], hair, ink, 1.45);
+      if (continuous) {
+        c.fillStyle = hair;
+        c.fillRect(129, 119, 110, 110);
+      } else p(crown + ends[style], hair, ink, 1.45);
       const highlights = [
         "M157 180l3 9M180 178l-3 6M199 176l-2 7M211 176l4 7",
         "M156 177l1 9M170 177l-4 7M189 173l-6 6M207 174l6 5",
@@ -1262,394 +1273,231 @@ window.PirateArt = (() => {
       c.transform(1 + 0.009 * breath, 0, -0.024 * sway, 1 + 0.046 * breath, 0, 0);
       c.translate(-184, -265);
     }
-    // The spa camera orbits the character. Project the joints into the same
-    // coordinate system as the inventory art, with +z pointing at the viewer.
-    function spaPose(angle, phase, open, look, step, walk, rest, wave, leap, ms) {
-      const front = Math.cos(angle);
-      const side = Math.abs(Math.sin(angle));
-      const back = front < 0;
-      const armor = selection.outfit;
-      const swing = Math.sin(step) * walk;
-      const lift = Math.cos(step) * walk;
-      const breath = Math.sin(phase * 2);
-      const dip = 21 * rest - 3 * Math.abs(swing) + 6 * leap;
-      const lean = side * (walk * 4 + leap * 3);
-      const pivotX = 184 + lean + 1.8 * swing * front;
-      const carrying = gear.weapon && wave < 0.06;
-      const [hi, mid, low, trim] = metals[armor] || [];
-      // Perspective changes the height of each contact point, not the whole figure.
-      function leg(sign) {
-        const stride = sign * swing;
-        const bend = Math.max(0, sign * lift);
-        const advance = 24 * stride + 25 * rest + 8 * leap * sign;
-        const spread = sign * (19 - walk * 7 - 5 * rest);
-        const depth = front * advance - spread * side;
-        const footX = 184 + front * spread + side * advance;
-        const footY = 302 + depth * 0.16 - 12 * bend - (8 - 5 * sign) * leap;
-        const hipX = 184 + 9 * sign * front;
-        const hipY = 264 + dip;
-        const kneeX = (hipX + footX) / 2 + side * (4 + 10 * bend + 8 * rest + 5 * leap);
-        const kneeY = (hipY + footY) / 2 - 3 * bend - 10 * rest;
-        const toe = side * 6 + sign * front * 2.5;
-        const line = new Path2D();
-        line.moveTo(hipX, hipY);
-        line.lineTo(kneeX, kneeY);
-        line.lineTo(footX, footY - 5);
-        paint(line, null, armor ? edge : ink, 15);
-        paint(line, null, armor ? "#35273f" : grad(hipY, footY, shade, skin, shade), 12);
-        c.save();
-        c.translate(footX, footY);
-        c.rotate(-0.16 * stride * side + bend * 0.19);
-        if (armor) {
-          oval(toe * 0.6, -5, 10, 6, low, edge, 1.55);
-          oval(toe, -6, 8.4, 4.7, grad(-11, -2, hi, mid, low), edge, 1);
-          p("M-8 -2H9", null, trim, 1.35);
-          p("M-4 -7L1 -9L4 -6", null, hi, 1.3);
-        } else {
-          oval(toe * 0.6, -4, 8 + side * 1.8, 5.1, grad(-9, 1, skin, "#ffce9e", shade), ink, 1.25);
-          if (front > -0.36) {
-            c.translate(toe + 2, -3);
-            p("M0 2V0M2.6 2V.3", null, rim, 0.78);
-          }
-          p("M-4 -6Q-2 -8 1 -7", null, light, 1.2);
-        }
-        c.restore();
-        if (armor) {
-          c.save();
-          c.translate(kneeX, kneeY);
-          c.rotate(-Math.atan2(footX - kneeX, footY - kneeY));
-          p("M-8 0H8L6 13L0 16L-7 13Z", enamel(0, 16), edge, 1.4);
-          p("M-6 11L0 14L6 11", null, trim, 1.4);
-          plate("M-9 -5L0 -9L9 -5L7 4L0 9L-8 4Z", -8, -8, 16, 16);
-          if (back) p("M-7 -2L0 2L7 -2", null, trim, 1.35);
-          else crest(0, 0, 0.74);
-          c.restore();
-        } else {
-          oval(kneeX, kneeY, 5.7, 5.2, skin);
-          p("M" + (kneeX - 3) + " " + kneeY + "q2 -3 4 -2", null, light, 1.45);
-        }
-      }
-
-      function arm(sign) {
-        const near = sign < 0;
-        const shoulder = pivotX + 17 * front * sign;
-        const outward = (near ? 1 : -1) * (back ? -1 : 1);
-        const swingAngle = side * sign * swing * 0.65;
-        c.save();
-        c.translate(shoulder, 232);
-        if (near && wave > 0.06) {
-          c.rotate(outward * (1.79 + 0.39 * Math.sin(ms * 0.014)) * wave);
-        } else {
-          c.rotate(swingAngle - sign * (0.38 * leap + 0.16 * rest) - side * 0.63 * rest);
-        }
-        c.scale(outward, 1 - 0.12 * Math.abs(swing * front));
-        c.translate(-167, -232);
-        restingArm(phase, near);
-        c.restore();
-      }
-      function held() {
-        c.save();
-        c.translate(pivotX - 9 + 13 * side, 235 - breath + swing * 1.2);
-        c.rotate(-0.045 * lift);
-        c.scale(0.46 + 0.54 * side, 1);
-        c.translate(-170, -235);
-        if (back) {
-          p("M168 234Q187 218 204 236L224 238L218 249Q198 256 178 245Z", grad(228, 250, shade, skin, shade), ink, 1.45);
-          if (armor) farBracer();
+    // Texturas do modelo 3D no mesmo sistema de coordenadas do inventário.
+    function modelPart(part, open = 1) {
+      c.save();
+      c.lineCap = c.lineJoin = "round";
+      switch (part) {
+        case "face":
+          drawEye(170, 201, 7.6, open, 0);
+          drawEye(198, 201, 7.6, open, 0);
+          oval(162, 212, 5, 2, "#ff977987");
+          oval(206, 212, 5, 2, "#ff977987");
+          p("M180 218q4 2 9 -1", null, "#a85542", 1.18);
+          p("M183 213l2 -1", null, shade, 1.2);
+          break;
+        case "fringe":
+          hairLayer(true, true);
+          break;
+        case "hat":
+          headwear();
+          break;
+        case "glasses":
+          glasses();
+          break;
+        case "shoulder":
+          pauldron();
+          break;
+        case "grip":
+          curledFingers();
+          break;
+        case "support":
+          supportingHand(false);
+          break;
+        case "bracer":
+          bracer();
+          break;
+        case "boot":
+        case "greave":
+          // Use the near leg of the same painted suit, split at the ankle.
+          c.beginPath();
+          c.rect(145, part === "boot" ? 293 : 270, 34, part === "boot" ? 13 : 23);
+          c.clip();
+          armoredLegs(0, 0);
+          break;
+        case "belt":
+          waistArmor();
+          break;
+        case "crest":
+          crest(0, 0);
+          break;
+        case "chest":
+          cuirass(false);
+          break;
+        case "wing":
+          wings(0, 1);
+          break;
+        case "offhand":
+          charm();
+          break;
+        case "ring":
+          ring();
+          break;
+        case "weapon":
           drawProp();
-          supportingHand();
-        } else {
-          prop(phase);
-          accessories();
-        }
-        c.restore();
+          break;
       }
-      function feathers() {
-        if (!gear.wings) return;
-        for (const sign of [1, -1]) {
-          c.save();
-          c.translate(pivotX - side * 17, 239 + lift * 1.6);
-          c.scale(sign < 0 ? 0.62 + 0.38 * Math.abs(front) : Math.max(0.07, Math.abs(front) - 0.24 * side), 1);
-          c.translate(-183, -240);
-          wings(phase + 0.04 * swing, sign);
-          c.restore();
-        }
-      }
-      function cloak() {
-        if (!armor) return;
-        if (!back) return mantle(phase + 0.12 * swing, breath);
-        c.save();
-        c.translate(pivotX - 8 * side, 226);
-        c.transform(
-          0.58 + 0.42 * Math.abs(front),
-          0,
-          -0.4 * side + 0.065 * Math.sin(phase * 2 + 1) + 0.065 * swing,
-          1 - 0.16 * rest,
-          0,
-          0,
-        );
-        const hem = 55 + breath * 2 + lift * 2;
-        const path =
-          "M-16 0Q-17 25 -24 " +
-          hem +
-          "L-11 " +
-          (hem - 4) +
-          "L0 " +
-          (hem + 4) +
-          "L10 " +
-          (hem - 4) +
-          "L24 " +
-          hem +
-          "Q16 22 16 0Z";
-        p(path, grad(0, hem, low, mid, low), edge, 1.6);
-        p("M-12 6L-18 46L-10 43L0 51L10 43L18 46L12 6", null, trim, 1.5);
-        p("M-10 6L-12 39L-4 16L0 41L5 15L13 39L10 6Z", low + "81");
-        crest(0, 25, 1.42);
-        c.restore();
-      }
-
-      if (armor && selection.effects) aura(phase);
-      c.save();
-      c.translate(0, dip);
-      if (!back) {
-        feathers();
-        cloak();
-      }
-      if (!carrying) arm(1);
-      if (back && carrying) held();
-      c.restore();
-      const first = front * swing * 24 - side * 14 > 0 ? -1 : 1;
-      leg(first);
-      leg(-first);
-      c.save();
-      c.translate(0, dip);
-      c.save();
-      c.translate(pivotX, 266);
-      c.scale(1 - 0.21 * side * side, 1);
-      c.translate(-184, -266);
-      chestMotion(breath, Math.sin(phase));
-      body();
-      if (armor) {
-        cuirass();
-        waistArmor();
-      } else if (back) {
-        p("M167 230Q183 217 200 230L196 252Q181 256 168 252Z", grad(228, 252, shade, skin, "#ffc591"));
-        p("M174 232Q184 236 192 232M184 236V245", null, "#d9896266", 1);
-      }
-      c.restore();
-      if (!back && carrying) held();
-      if (!carrying) arm(-1);
-      else if (back) {
-        // The near elbow comes forward around the torso, behind the cape.
-        c.save();
-        c.translate(pivotX + 4 * side, 233);
-        c.scale(-1, 1);
-        c.translate(-184, -233);
-        restingElbow();
-        restingHand();
-        c.restore();
-      }
-      if (back) cloak();
-      if (back) feathers();
-      c.translate(pivotX - 184, -1.8 * breath - 0.8 * Math.abs(swing));
-      pivot(185, 222, -0.078 * rest - 0.035 * swing + 0.022 * Math.sin(phase * 2 - 0.45));
-      spaHead(front, side, open, look);
       c.restore();
     }
 
-    function spaHead(front, side, open, look) {
-      const [, top, mid, dark, shine] = hairColors;
-      const hair = grad(143, 218, top, mid, dark);
-      const profile = Math.min(1, Math.max(0, (side - 0.43) / 0.57));
-      const rear = Math.max(0, -front);
-      const earX = 153 + side * 26 + rear * 29;
-      hairLayer(false);
-      if (front > -0.56) {
-        const cheek = side * 6;
-        c.save();
-        c.translate(cheek, 0);
-        p(
-          "M158 180Q186 166 214 181L216 197Q219 201 217 205Q216 221 191 225Q163 224 158 202Z",
-          grad(185, 225, "#df8d63", "#ffdeb8", "#ffebd0"),
-          ink,
-          1.45,
-        );
-        c.restore();
-        const x = 172 + side * 22 + profile * 10 + rear * 17;
-        const farX = 198 + side * 21;
-        if (front > -0.34) {
-          const width = Math.max(0.34, 1 - 0.2 * profile - rear * 1.5);
-          c.save();
-          c.translate(x, 201);
-          c.scale(width, 1);
-          c.translate(-181, -201);
-          drawEye(181, 201, 7.6, open, look);
-          oval(175, 212, 4.6, 2, "#ff977970");
-          c.restore();
-          if (front > 0.47) {
-            c.save();
-            const farWidth = Math.min(1, (front - 0.47) * 2.65);
-            c.translate(farX, 200);
-            c.scale(farWidth, 1);
-            c.translate(-207, -199);
-            drawEye(207, 199, 7 - 0.95 * profile, open, look);
-            oval(210, 209, 3, 1.6, "#ff977970");
-            c.restore();
-          }
-          if (front > -0.09) {
-            c.save();
-            c.translate(184 + 29 * side, 216);
-            c.scale(1 - 0.47 * profile, 1);
-            p("M-4 1Q0 3 4 -1", null, "#a85542", 1.12);
-            p("M0 -4l2 -1", null, shade, 0.92);
-            c.restore();
-          }
-        }
-        if (gear.glasses && front > -0.28) {
-          c.save();
-          c.translate(x - 181, 0);
-          glasses(front < 0.71);
-          c.restore();
-        }
+    // Mantém os apoios no chão enquanto o tronco passa por cima deles.
+    function crawlLimb(x, y, u, v, width, far) {
+      const cloth = selection.outfit;
+      c.save();
+      c.lineCap = "round";
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(u, v);
+      for (const [size, color] of [
+        [width + 3, ink],
+        [width, cloth ? "#30263e" : far ? shade : skin],
+        [width * 0.45, cloth ? "#574466" : far ? "#ffc08d" : light],
+      ]) {
+        c.strokeStyle = color;
+        c.lineWidth = size;
+        c.stroke();
       }
-      // The near temple moves across the cheek and meets the nape on the far side.
-      if (front > -0.62) {
+      c.restore();
+    }
+    // Durante o apoio, compensa o avanço do corpo (40 px por ciclo na arena de 64 px).
+    const contactRange = (0.15 * 40 * 180) / 64;
+    function crawlContact(step, side) {
+      const phase = (step / (2 * Math.PI) + (side > 0 ? 0.65 : 0.15)) % 1;
+      if (phase < 0.3) return { offset: contactRange * (1 - phase / 0.15), lift: 0 };
+      const u = (phase - 0.3) / 0.7;
+      return { offset: -contactRange * Math.cos(Math.PI * u), lift: Math.sin(Math.PI * u) ** 2 };
+    }
+    function crawlLeg(side, step, a, hipX, hipY) {
+      const far = side < 0;
+      const { offset, lift } = crawlContact(step, side);
+      const reach = offset / contactRange;
+      const kneeX = hipX - side * 17 * (1 - a) + a * (14 * reach - 6);
+      const kneeY = 280 + a * (16 - 6 * lift - (far ? 4 : 0));
+      const ankleX = (184 - side * 20) * (1 - a) + (119 + offset) * a;
+      const ankleY = 296 - a * (lift * 10 + (far ? 5 : 0));
+      crawlLimb(hipX - side * (1 - a) * 10, hipY, kneeX, kneeY, 14, far);
+      crawlLimb(kneeX, kneeY, ankleX, ankleY, 11, far);
+      c.save();
+      c.translate(ankleX, ankleY);
+      c.rotate(a * (0.24 + 0.55 * lift));
+      if (far) c.scale(-1, 1);
+      if (selection.outfit) {
+        c.translate(-163, -296);
+        modelPart("boot");
+      } else {
+        p("M-5-4Q-6 0-11 1Q-15 3-11 7H2Q7 7 5-3", grad(-3, 7, skin, far ? shade : "#ffb783"), ink, 1.4);
+        p("M-10 4L-9 6M-6 4L-5 6", null, rim, 0.9);
+      }
+      c.restore();
+      if (selection.outfit) {
         c.save();
-        c.translate(6 * side, -3 * (1 - side));
-        hairLayer(true);
+        c.translate(kneeX, kneeY);
+        c.rotate(Math.atan2(kneeX - ankleX, ankleY - kneeY) - 0.2);
+        c.scale(0.93, Math.hypot(ankleX - kneeX, ankleY - kneeY) / 16);
+        c.translate(-166, -279);
+        modelPart("greave");
         c.restore();
       }
-      if (front < 0.74 && front >= -0.56) {
-        const border = 157 + Math.min(1, (0.74 - front) / 1.32) * 66;
-        const end = Math.min(222, border + 4);
-        const topY = selection.hat ? 163 : 148;
-        const outline =
-          "M148 182Q146 " +
-          topY +
-          " 181 " +
-          topY +
-          "Q" +
-          end +
-          " " +
-          topY +
-          " " +
-          end +
-          " 184L" +
-          (end + 2) +
-          " 206L" +
-          (end - 5) +
-          " 202L" +
-          (end - 3) +
-          " 216L" +
-          (end - 13) +
-          " 211L" +
-          (end - 18) +
-          " 221L" +
-          (end - 24) +
-          " 215L" +
-          (end - 31) +
-          " 222L" +
-          (end - 44) +
-          " 214L149 206Z";
-        if (front < -0.34) {
-          p(outline, hair, ink, 1.3);
-          p("M158 173Q165 155 190 156M195 156l6 2", null, shine, 1.9);
-          p("M158 189L165 207L166 198L179 215L184 207L191 214L201 198L202 209L210 192", null, dark + "85", 1.5);
-        } else {
-          const temple = 151 + side * 30 + rear * 43;
-          p(
-            "M148 181Q" +
-              temple +
-              " 165 " +
-              (temple + 4) +
-              " 177L" +
-              (temple + 6) +
-              " 205L" +
-              (temple - 2) +
-              " 199L" +
-              (temple - 6) +
-              " 215L156 211Z",
-            hair,
-          );
-          p("M" + (temple + 4) + " 178l2 27-8 -6-4 13", null, ink, 1.25);
+    }
+    function crawlArm(side, step, a) {
+      const near = side === 1;
+      const { offset, lift } = crawlContact(step, -side);
+      const reach = offset / contactRange;
+      const x = 184 - side * 15 + 14 * a;
+      const y = 233 + 38 * a;
+      const palmX = 184 + side * 2 + a * (23 + offset);
+      const palmY = 251 + a * (46 - lift * 10 - (near ? 0 : 5));
+      const elbowX = x + side * -9 + a * (reach * 10 - 2);
+      const elbowY = 247 + a * (47 - lift * 5 - (near ? 0 : 6));
+      crawlLimb(x, y, elbowX, elbowY, 12, !near);
+      crawlLimb(elbowX, elbowY, palmX, palmY, 11, !near);
+      if (selection.outfit) {
+        c.save();
+        c.translate(elbowX, elbowY);
+        c.rotate(Math.atan2(palmY - elbowY, palmX - elbowX));
+        c.translate(-163, -247);
+        bracer();
+        c.restore();
+        c.save();
+        c.translate(x - 166, y - 232);
+        pauldron();
+        c.restore();
+      }
+      c.save();
+      c.translate(palmX, palmY);
+      p("M-5-4Q-2-9 4-6L12-3Q16 0 12 2Q17 5 10 6H0Q-6 6-6 2", grad(-7, 6, light, skin, shade), ink, 1.4);
+      p("M4 0L12 2M3 3L11 5", null, rim, 0.85);
+      if (near && gear.ring) {
+        c.scale(0.27, 0.27);
+        ring();
+      }
+      c.restore();
+    }
+    function crawl(step, a, phase, breath, armed, aim) {
+      const reach = Math.sin(step);
+      const pull = Math.sin(2 * step);
+      const hipX = 184 - (35 + 3 * pull) * a,
+        hipY = 266 + (13 + 2 * pull) * a;
+      const lean = a * (1.24 + 0.05 * pull);
+      const shoulderY = 222 + a * (43 + 2 * pull);
+      const neckX = 184 + 22 * a + reach * 3 * a;
+      const neckY = shoulderY + 6 * a;
+      softLight(184 - 14 * a, 303, 32 + 40 * a, 6, "#210f0aba");
+      c.save();
+      c.translate(hipX + 26 * Math.sin(lean), hipY - 26 * Math.cos(lean));
+      c.rotate(0.49 * a);
+      c.scale(1, 0.98 - 0.3 * a);
+      c.translate(-183, -240);
+      if (gear.wings) {
+        wings(phase, -1);
+        c.save();
+        pivot(183, 240, -1.05 * a);
+        wings(phase, 1);
+        c.restore();
+      }
+      if (selection.outfit) {
+        pivot(167, 228, 0.47 * a);
+        mantle(phase, breath);
+      }
+      c.restore();
+      crawlLeg(-1, step, a, hipX, hipY);
+      if (!armed) crawlArm(-1, step, a);
+      crawlLeg(1, step, a, hipX, hipY);
+      c.save();
+      c.translate(hipX, hipY);
+      c.rotate(lean);
+      c.translate(-184, -266);
+      chestMotion(breath, reach * a);
+      body();
+      cuirass();
+      if (selection.outfit) waistArmor();
+      c.restore();
+      if (armed) {
+        // Os pulsos e o equipamento seguem o mesmo movimento durante a passada.
+        c.save();
+        c.translate(a * (15 - 10 * reach), a * (45 - 5 * Math.max(0, -Math.cos(step))));
+        const rotation = (1 - a) * Math.max(-0.88, Math.min(0.14, 0.16 - aim)) - 0.025 * a;
+        c.translate(-10 * rotation, -2 * rotation);
+        prop(phase, rotation);
+        accessories();
+        c.restore();
+      } else {
+        crawlArm(1, step, a);
+        if (gear.offhand) {
+          c.save();
+          c.translate(166 + 14 * a, 232 + 38 * a);
+          c.scale(0.7, 0.7);
+          charm();
+          c.restore();
         }
       }
-      if (front < 0.99 && front >= -0.56) {
-        const r = 4.9 * (1 - rear * 0.72);
-        oval(earX, 205, r, 6.7, skin, ink, 1.25);
-        oval(earX, 206, r * 0.5, 3, "#e18765");
-      }
-      if (front < -0.56) {
-        // Keep the characteristic silhouette and the selected haircut at the back.
-        const style = selection.style;
-        const edgePath = [
-          "M146 181Q144 153 174 151L165 139L188 146Q219 137 224 175L221 195L223 208L213 205L213 215L203 211L198 219L189 214L183 222L175 216L166 220L164 212L154 215L155 204L147 206Z",
-          "M145 190L140 151L166 156L161 135L185 149L201 128L204 149L224 139L219 173L227 191L220 207L203 212L196 222L184 217L174 223L163 212L151 216Z",
-          "M147 174Q146 141 183 143Q225 141 223 182L220 207L210 202L204 216L193 212L183 220L166 212L158 218L147 202Z",
-          "M145 182Q139 144 186 144Q232 145 224 188L227 216Q210 224 190 216Q159 229 141 215Z",
-        ][style];
-        p(edgePath, hair, ink, 1.5);
-        p("M154 169Q163 154 186 154M191 154l7 1", null, shine, 2);
-        for (let i = 0; i < 5; i++) {
-          const a = 150 + i * 13;
-          p("M" + a + " " + (183 + (i % 2) * 6) + "q2 13 9 22l1 -7", null, dark + "95", 1.24);
-          p("M" + (a + 5) + " " + (181 + (i % 2) * 6) + "l2 8", null, shine + "88", 1);
-        }
-        if (gear.hair === "hair_sakura") {
-          for (let k = 0; k < 5; k++)
-            oval(208 + Math.sin(k * 1.257) * 5, 187 + Math.cos(k * 1.257) * 5, 3.1, 3.1, "#fff7ef", rim, 0.7);
-          oval(208, 187, 3, 3, gold);
-        }
-      }
-      if (front < -0.56 && side > 0.2) {
-        const x = 223 - side * 19;
-        if (side > 0.56) p("M" + x + " 202Q222 209 220 194Q226 214 " + x + " 218Z", skin, ink, 1.1);
-        p("M" + (x - 4) + " 180q-2 12 4 19l3 -6 4 15", null, dark, 1.1);
-        oval(x, 206, side * 6, side * 8, skin, ink, 1.2);
-        oval(x + 1, 206, side * 3, side * 4, shade);
-        p("M" + (x + 6) + " 188q-2 16 6 21", null, shine + "80", 1.25);
-      }
-      if (selection.hat) {
-        if (front >= 0 || gear.hat === "hat_crown") headwear();
-        else if (gear.hat === "hat_pirate") {
-          p(
-            "M133 155Q155 150 163 129L185 139L207 124Q220 149 235 147Q229 174 191 175Q143 178 133 155Z",
-            grad(124, 175, "#825136", "#25131b", "#402121"),
-            ink,
-            2,
-          );
-          p(
-            "M144 159Q186 176 227 153L223 165Q185 183 150 168Z",
-            grad(154, 177, "#ff8048", "#a40c27", "#6b1426"),
-            edge,
-            1.4,
-          );
-          p("M172 165L185 169L195 166L198 179L184 173L170 178Z", "#c91e2b", ink, 1.3);
-        } else if (gear.hat === "hat_aviator") {
-          p(
-            "M142 172Q137 128 182 123Q226 125 226 170L216 184Q183 169 147 184Z",
-            grad(124, 183, "#b97838", "#663520", "#3a2023"),
-            edge,
-            1.8,
-          );
-          p("M143 155Q183 171 226 155L226 165Q182 181 144 164Z", "#312233", edge);
-          p("M177 161H193V172H177Z", null, gold, 2);
-        } else {
-          p(
-            "M144 155Q183 174 224 155L222 163Q185 181 145 163Z",
-            gear.hat === "hat_lotus" ? "#ff92b5" : "#847acf",
-            edge,
-            1.35,
-          );
-          oval(183, 168, 4, 4, gold, ink, 1);
-        }
-      }
+      c.translate(neckX - 184, neckY - 222);
+      pivot(185, 222, a * (0.15 + 0.04 * reach));
     }
 
     function draw(
       ms,
       {
-        view,
         stage = false,
         battle = false,
         portrait = false,
@@ -1659,9 +1507,6 @@ window.PirateArt = (() => {
         brace = 0,
         kick = 0,
         aim = 0,
-        rest = 0,
-        wave = 0,
-        leap = 0,
       } = {},
     ) {
       c.save();
@@ -1672,81 +1517,91 @@ window.PirateArt = (() => {
       const sway = Math.sin(phase);
       const look = (1 - Math.cos(phase)) ** 5 / 32;
       const blink = Math.min(...[0.21, 0.68, 0.738].map((at) => Math.abs(t - at)));
-      const open = (1 - rest) * (1 - Math.exp(-((blink / 0.014) ** 4)));
-      if (view !== undefined) {
-        if (Math.sin(view) < 0) c.transform(-1, 0, 0, 1, 368, 0);
-        spaPose(view, phase, open, look, step, walk, rest, wave, leap, ms);
-        c.restore();
-        return;
-      }
+      const open = 1 - Math.exp(-((blink / 0.014) ** 4));
       if (stage) scene(phase);
       if (!portrait) {
         if (!battle) {
           softLight(161, 304, 16, 3, "#190703ed");
           softLight(205, 303, 16, 3, "#190703ed");
         }
-        const hipShift = 21 * rest + 8 * leap;
-        if (gear.wings) {
+        if (selection.glow) {
+          const color = selection.glow,
+            level = selection.forgeLevel;
           c.save();
-          c.translate(0, hipShift);
-          wings(phase);
+          c.shadowColor = color;
+          c.shadowBlur = level;
+          c.globalAlpha = 0.7 + 0.18 * Math.sin(phase * 2);
+          oval(184, 303, 47, 7, null, color, level >= 10 ? 2 : 1.3);
+          for (let i = 0; i < level * 2; i++) {
+            const rise = (t * 3 + i * 0.618) % 1;
+            const x = 184 + (i % 2 ? 1 : -1) * (36 + 9 * Math.sin(i * 9 + phase));
+            const y = 300 - rise * (level > 8 ? 110 : 69);
+            c.globalAlpha = Math.sin(Math.PI * rise);
+            if (level === 12) {
+              c.save();
+              c.translate(x, y);
+              c.rotate(0.33 * Math.sin(phase * 3 + i));
+              p("M0 5Q-6 4 -3 -4L-1 -1Q2 -5 0 -10Q8 2 0 5", color);
+              oval(0, 2, 1.3, 2.6, "#fffab9");
+              c.restore();
+            } else oval(x, y, 1.6, 2, color);
+          }
           c.restore();
         }
-        c.save();
-        c.translate(0, 304);
-        c.scale(1, 1 - hipShift / 37);
-        c.translate(0, -304);
-        if (selection.outfit) {
-          if (selection.effects) aura(phase);
-          mantle(phase, breath);
-          armoredLegs(step, walk);
-        } else legs(step, walk);
-        c.restore();
-        c.translate(0, hipShift + 4 * brace + 2 * kick - 3 * walk * Math.abs(Math.sin(step)));
-        pivot(184, 266, 0.065 * walk + 0.055 * brace - 0.11 * kick);
-        c.save();
-        // The hips stay planted while the chest lifts.
-        chestMotion(breath, sway);
-        if (empty) restingElbow();
-        body();
-        cuirass();
-        c.restore();
-        if (selection.outfit) {
-          waistArmor();
-          if (selection.effects) shimmer(phase);
-        }
-        // A mão apoiada na cintura acompanha o cotovelo, sem a rotação do outro braço.
-        if (empty) {
+        if (battle && walk > 0.018) {
+          crawl(step, walk, phase, breath, !!gear.weapon, aim);
+        } else {
+          if (gear.wings) wings(phase);
+          if (selection.outfit) {
+            if (selection.effects) aura(phase);
+            mantle(phase, breath);
+            armoredLegs(step, walk);
+          } else legs(step, walk);
+          c.translate(0, 4 * brace + 2 * kick - 3 * walk * Math.abs(Math.sin(step)));
+          pivot(184, 266, 0.065 * walk + 0.055 * brace - 0.11 * kick);
           c.save();
+          // The hips stay planted while the chest lifts.
           chestMotion(breath, sway);
-          restingHand();
+          if (empty) restingElbow();
+          body();
+          cuirass();
+          c.restore();
+          if (selection.outfit) {
+            waistArmor();
+            if (selection.effects) shimmer(phase);
+          }
+          // A mão apoiada na cintura acompanha o cotovelo, sem a rotação do outro braço.
+          if (empty) {
+            c.save();
+            chestMotion(breath, sway);
+            restingHand();
+            c.restore();
+          }
+          c.save();
+          c.translate(0.72 * sway, -1.3 * breath);
+          pivot(
+            170,
+            234,
+            -0.13 * kick - 0.08 * walk * Math.sin(step) + 0.032 * Math.sin(2 * phase - 0.6) - 0.045 * look,
+          );
+          if (empty) {
+            restingArm(phase);
+          } else if (battle) {
+            // Limita só a pose para o objeto não sumir atrás do rosto.
+            const rotation = Math.max(-0.88, Math.min(0.14, 0.16 - aim));
+            c.translate(-10 * rotation - 5 * kick, -2 * rotation + 2 * kick);
+            prop(phase, rotation);
+          } else prop(phase);
+          if (!empty) accessories();
           c.restore();
         }
-        c.save();
-        c.translate(0.72 * sway, -1.3 * breath);
-        pivot(170, 234, -0.13 * kick - 0.08 * walk * Math.sin(step) + 0.032 * Math.sin(2 * phase - 0.6) - 0.045 * look);
-        if (empty) {
-          pivot(167, 232, wave * (1.68 + 0.36 * Math.sin(ms * 0.014)) + 0.37 * leap);
-          restingArm(phase);
-        } else if (battle) {
-          // Limita só a pose para o objeto não sumir atrás do rosto.
-          const rotation = Math.max(-0.88, Math.min(0.14, 0.16 - aim));
-          c.translate(-10 * rotation - 5 * kick, -2 * rotation + 2 * kick);
-          prop(phase, rotation);
-        } else prop(phase);
-        if (!empty) accessories();
-        c.restore();
       }
       c.save();
       c.translate(0.95 * sway, -1.85 * breath - 0.5 * look);
       pivot(
         185,
         222,
-        -0.085 * rest -
-          0.035 * walk * Math.sin(step) -
-          0.045 * brace +
-          0.026 * Math.sin(2 * phase - 0.45) -
-          0.067 * look,
+        -0.035 * walk * Math.sin(step) - 0.045 * brace + 0.026 * Math.sin(2 * phase - 0.45) - 0.067 * look,
       );
       head(open, look);
       pivot(185, 168, 0.012 * Math.sin(2 * phase - 1.2));
@@ -1791,7 +1646,7 @@ window.PirateArt = (() => {
           );
       }
     }
-    return { draw, thumbnail, icon, drawProp };
+    return { draw, thumbnail, icon, drawProp, modelPart, armorColors: metals[selection.outfit] };
   }
   return { create, tones };
 })();

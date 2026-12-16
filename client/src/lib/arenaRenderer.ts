@@ -1,10 +1,12 @@
+import { drawWeaponProjectile, trailColor } from "./weaponProjectile";
+import { drawMonster, monsterColor } from "./monsters";
 import { CharacterMotion } from "./characterMotion";
 import { levelColor } from "./levelColors";
 import {
   MAX_LEVEL,
   PLAYER_RADIUS,
   PROJECTILE_RADIUS,
-  POWER_PROJECTILE_SCALE,
+  EQUIPMENT_CATALOG,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   type MapId,
@@ -214,9 +216,9 @@ function pixelDisc(
 }
 
 function drawSky(ctx: CanvasRenderingContext2D, mapId: MapId, assets: PixelAssets): void {
-  if (mapId === "meadow" && assets.meadowBg) {
-    // Fundo pintado à mão, com as nuvens já desenhadas nele: ocupa o quadro inteiro, sem nuvens procedurais por cima.
-    ctx.drawImage(assets.meadowBg, 0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  const background = assets.backgrounds[mapId];
+  if (background) {
+    ctx.drawImage(background, 0, 0, WORLD_WIDTH, WORLD_HEIGHT);
     return;
   }
 
@@ -262,6 +264,30 @@ function drawSky(ctx: CanvasRenderingContext2D, mapId: MapId, assets: PixelAsset
     ctx.ellipse(cloud.x, cloud.y, 70 * cloud.s, 26 * cloud.s, 0, 0, TAU);
     ctx.ellipse(cloud.x + 50 * cloud.s, cloud.y + 8, 50 * cloud.s, 20 * cloud.s, 0, 0, TAU);
     ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Partículas atrás do terreno e dos personagens. */
+function drawMotes(ctx: CanvasRenderingContext2D, mapId: MapId, ms: number) {
+  const night = mapId === "islands";
+  ctx.save();
+  ctx.fillStyle = night ? "#afffff" : mapId === "meadow" ? "#fff997" : "#ffce6a";
+  for (let i = 1; i <= 52; i++) {
+    const t = i * 7.31 + ms * 0.001;
+    const x = (i * 361 + ms * (0.007 + (i % 3) * 0.003)) % WORLD_WIDTH;
+    const y = 120 + ((i * 173 + ms * 0.009) % 600) + Math.sin(t) * 11;
+    const radius = 1 + (i % 3) * 0.55;
+    ctx.globalAlpha = 0.45 + 0.38 * Math.sin(t * 1.8);
+    ctx.beginPath();
+    ctx.ellipse(x, y, radius, night ? radius : radius * 0.63, t, 0, TAU);
+    ctx.fill();
+    if (night) {
+      ctx.globalAlpha *= 0.19;
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 3, 0, TAU);
+      ctx.fill();
+    }
   }
   ctx.restore();
 }
@@ -382,7 +408,9 @@ function drawPlayer(
   const dir = p.facing === "right" ? 1 : -1;
   const feetY = y + R;
   // Topo do boneco: usado para posicionar nome, HP e a seta acima da cabeça.
-  const topY = feetY - CHARACTER_HEIGHT;
+  const boss = p.monster === "kraken";
+  const monsterHeight = boss ? 108 : 70;
+  const topY = feetY - (p.monster ? monsterHeight : CHARACTER_HEIGHT - 16 * d.walk);
 
   ctx.save();
   ctx.globalAlpha = (p.connected ? 1 : 0.45) * (ghost ? GHOST_ALPHA : 1);
@@ -406,7 +434,7 @@ function drawPlayer(
     ctx.lineWidth = 3;
     ctx.stroke();
 
-    const tipY = barY - 10 + 3 * Math.sin(nowMs / 250);
+    const tipY = barY - 25 + 3 * Math.sin(nowMs / 250);
     ctx.beginPath();
     ctx.moveTo(x, tipY);
     ctx.lineTo(x - 7, tipY - 12);
@@ -419,8 +447,12 @@ function drawPlayer(
     if (isLocal) drawAimGuide(ctx, p, dir, nowMs);
   }
 
-  // Sombra sob os pés: plana, não gira com a rampa.
-  drawPixelShadow(ctx, x, feetY + 1, R * 0.9);
+  // A sombra acompanha a inclinação do corpo durante o rastejo.
+  ctx.save();
+  rotateAroundFeet(ctx, x, y, d.tilt * d.walk);
+  drawPixelShadow(ctx, x, feetY + 1, R * (0.9 + 0.42 * d.walk));
+
+  ctx.restore();
 
   // 2v2: anel na cor do time sob os pés, para não confundir aliado e adversário com o mesmo avatar.
   if (p.team) {
@@ -434,19 +466,25 @@ function drawPlayer(
   ctx.save();
   rotateAroundFeet(ctx, x, y, d.tilt);
   ctx.translate(x, feetY);
-  const scale = CHARACTER_HEIGHT / 180;
-  ctx.scale(dir * scale, scale);
-  ctx.translate(-184, -304);
-  const resting = !p.equipped?.weapon && !isActive && !d.recoil;
-  pirateRenderer(ctx, p.avatarId, p.equipped).draw(nowMs, {
-    battle: true,
-    empty: resting,
-    step: d.step,
-    walk: d.walk,
-    brace: d.brace,
-    kick: d.recoil,
-    aim: (p.aimAngle * Math.PI) / 180 + dir * d.tilt,
-  });
+  if (p.monster) {
+    const scale = monsterHeight / 145;
+    ctx.scale(dir * scale, scale);
+    drawMonster(ctx, p.monster, (reducedMotion && reducedMotion.matches) || p.frozenTurns ? 0 : nowMs, d.brace, d.recoil, boss && p.hp <= p.maxHp / 2);
+  } else {
+    const scale = CHARACTER_HEIGHT / 180;
+    ctx.scale(dir * scale, scale);
+    ctx.translate(-184, -304);
+    const resting = !p.equipped?.weapon && d.brace < 0.02 && !d.recoil;
+    pirateRenderer(ctx, p.avatarId, p.equipped).draw(nowMs, {
+      battle: true,
+      empty: resting,
+      step: d.step,
+      walk: d.walk,
+      brace: d.brace,
+      kick: d.recoil,
+      aim: (p.aimAngle * Math.PI) / 180 + dir * d.tilt,
+    });
+  }
   ctx.restore();
   if (ghost) drawGhostRing(ctx, x, y);
   if (p.frozenTurns > 0) drawIceBlock(ctx, x, topY, feetY);
@@ -460,7 +498,7 @@ function drawPlayer(
   ctx.strokeStyle = "rgba(15,23,42,0.9)";
   ctx.fillStyle = isLocal ? "#fde047" : "#f8fafc";
   const level = p.level ?? 1;
-  const label = "Nv." + level + " ";
+  const label = p.monster ? "" : "Nv." + level + " ";
   const prefixWidth = ctx.measureText(label).width;
   const nickWidth = ctx.measureText(p.nickname).width;
   ctx.strokeText(p.nickname, x + prefixWidth/2, nameY);
@@ -476,7 +514,7 @@ function drawPlayer(
   ctx.restore();
 
   // Barra de HP.
-  const barWidth = 44;
+  const barWidth = boss ? 96 : 44;
   const barHeight = 6;
   const barX = x - barWidth / 2;
   const ratio = Math.max(0, Math.min(1, p.hp / p.maxHp));
@@ -558,7 +596,10 @@ function drawPowerAura(ctx: CanvasRenderingContext2D, p: MatchPlayerState, nowMs
   ctx.restore();
 }
 
-function drawProjectile(ctx: CanvasRenderingContext2D, shot: ShotAnim, now: number): void {
+function drawProjectile(ctx: CanvasRenderingContext2D, shot: ShotAnim, now: number, caster?: MatchPlayerState): void {
+  const monster = caster?.monster;
+  const weapon = caster?.equipped?.weapon;
+  const family = (weapon && EQUIPMENT_CATALOG[weapon]?.family) ?? "cannon_classic";
   const { projectile, startedAt, power } = shot;
   const elapsed = Math.max(0, now - startedAt) / 1000;
   const head = locate(projectile.trajectory, elapsed);
@@ -566,6 +607,48 @@ function drawProjectile(ctx: CanvasRenderingContext2D, shot: ShotAnim, now: numb
   // Rastro: pontos dos últimos TRAIL_SECONDS, até a cabeça.
   const trail = projectile.trajectory.filter((p) => p.t <= elapsed && p.t >= elapsed - TRAIL_SECONDS);
   ctx.save();
+  if (monster) {
+    const color = monsterColor[monster];
+    const r = monster === "kraken" ? 13 : 9;
+    ctx.fillStyle = color;
+    for (let i = 0; i < trail.length; i += 2) {
+      const f = (i + 1) / trail.length;
+      ctx.globalAlpha = f * 0.75;
+      ctx.beginPath();
+      ctx.arc(trail[i].x, trail[i].y, r * f * 0.75, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 12;
+    ctx.translate(head.x, head.y);
+    ctx.rotate(elapsed * 8);
+    ctx.scale(r / 10, r / 10);
+    const orb = ctx.createRadialGradient(-2, -3, 0, 0, 0, 11);
+    orb.addColorStop(0, "white");
+    orb.addColorStop(0.65, color);
+    orb.addColorStop(1, "#351841");
+    ctx.fillStyle = orb;
+    ctx.beginPath();
+    if (monster === "bud") {
+      ctx.moveTo(0, -13);
+      ctx.bezierCurveTo(25, 17, -25, 17, 0, -13);
+    } else if (monster === "frost") {
+      for (let i = 0; i < 12; i++) {
+        const size = i % 2 ? 6 : 14;
+        ctx.lineTo(size * Math.cos(i * TAU / 12), size * Math.sin(i * TAU / 12));
+      }
+      ctx.closePath();
+    } else {
+      ctx.arc(0, 0, 10, 0, TAU);
+    }
+    ctx.fill();
+    ctx.strokeStyle = "#fff6cd";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   if (power && projectile.kind !== "teleport") {
     const fireTrail = projectile.trajectory.filter((p) => p.t <= elapsed && p.t >= elapsed - POWER_TRAIL_SECONDS);
     drawFireTrail(ctx, fireTrail, elapsed);
@@ -590,8 +673,7 @@ function drawProjectile(ctx: CanvasRenderingContext2D, shot: ShotAnim, now: numb
     }
     ctx.globalAlpha = 1;
   } else if (projectile.kind !== "teleport") {
-    // Tiros: rastro de blocos quadrados, laranja (ou vermelho com +50% de dano).
-    ctx.fillStyle = projectile.kind === "boosted" ? "#fb923c" : "#fed7aa";
+    ctx.fillStyle = projectile.kind === "boosted" ? "#fb923c" : trailColor(family);
     for (const p of trail) {
       ctx.globalAlpha = 0.6;
       ctx.fillRect(snap(p.x) - PIXEL / 2, snap(p.y) - PIXEL / 2, PIXEL, PIXEL);
@@ -640,27 +722,12 @@ function drawProjectile(ctx: CanvasRenderingContext2D, shot: ShotAnim, now: numb
       [1, "#38bdf8"],
     ]);
   } else {
-    if (power) {
-      // Munição do Power: ~50% maior, núcleo incandescente e halo de fogo que oscila.
-      const r = (PROJECTILE_RADIUS + 3) * POWER_PROJECTILE_SCALE;
-      const flicker = 1 + 0.15 * Math.sin(elapsed * 40);
-      pixelDisc(ctx, head.x, head.y, r * 1.5 * flicker, [
-        [0.5, "#fde047"],
-        [1, "#ef4444"],
-      ]);
-      pixelDisc(ctx, head.x, head.y, r, [
-        [0.45, "#ffffff"],
-        [0.8, "#fde047"],
-        [1, "#f97316"],
-      ]);
-    } else {
-      // Bala de canhão em pixel art: núcleo escuro metálico com brilho branco; boosted é avermelhada.
-      const boosted = projectile.kind === "boosted";
-      pixelDisc(ctx, head.x, head.y, PROJECTILE_RADIUS + 3, [
-        [0.45, boosted ? "#fecdd3" : "#ffffff"],
-        [1, boosted ? "#9f1239" : "#1e293b"],
-      ]);
-    }
+    const before = locate(projectile.trajectory, Math.max(0, elapsed - 0.02));
+    const after = locate(projectile.trajectory, elapsed + 0.02);
+    const angle = Math.atan2(after.y - before.y, after.x - before.x);
+    ctx.translate(head.x, head.y);
+    drawWeaponProjectile(ctx, family, angle, reducedMotion && reducedMotion.matches ? 0 : elapsed,
+      power, projectile.kind === "boosted");
   }
   ctx.restore();
 }
@@ -915,7 +982,8 @@ export function renderArena(
   ctx.fillStyle = "#020617";
   ctx.fillRect(-40, -40, WORLD_WIDTH + 80, WORLD_HEIGHT + 80);
   drawSky(ctx, state.mapId, assets);
-  drawAbyss(ctx);
+  if (state.mapId !== "meadow") drawAbyss(ctx);
+  drawMotes(ctx, state.mapId, reducedMotion && reducedMotion.matches ? 0 : nowMs);
   ctx.drawImage(layer.canvas, 0, 0);
 
   // Fumaça fica atrás dos personagens.
@@ -951,7 +1019,10 @@ export function renderArena(
     drawHitFlash(ctx, player, effects);
   }
 
-  for (const shot of effects.shots) drawProjectile(ctx, shot, effects.now);
+  for (const shot of effects.shots) {
+    const caster = state.players.find((p) => p.playerId === shot.shooterId);
+    drawProjectile(ctx, shot, effects.now, caster);
+  }
 
   // Efeitos que ficam por cima de tudo.
   for (const fx of effects.fx) {

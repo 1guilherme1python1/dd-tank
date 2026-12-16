@@ -1,16 +1,14 @@
 import {
-  DEFAULT_EQUIPPED_LOADOUT,
   type AuthUser,
   type AvatarId,
   type EquippedLoadout,
-  type EquipmentId,
   type LootState,
-  type InventoryCounts,
+  type ForgeState,
   type MatchHistoryEntry,
   type PlayerProfileStats,
 } from "@ddtank/shared";
 import { compareLeaderboard, toHistoryEntry, toProfileStats } from "./derive.js";
-import { drawReward } from "./rewards.js";
+import { initialForge, grantChest, loadout, quantities, type Reward } from "./forge.js";
 import {
   UsernameTakenError,
   type AppRepository,
@@ -35,9 +33,9 @@ const toAuthUser = (u: UserRecord): AuthUser => ({
 export class InMemoryRepository implements AppRepository {
   private readonly users = new Map<string, UserRecord>();
   private readonly usernames = new Map<string, string>();
-  private readonly inventory = new Map<string, InventoryCounts>();
-  private readonly chests = new Map<string, Map<string, EquipmentId | null>>();
-  private readonly equipment = new Map<string, EquippedLoadout>();
+  private readonly forges = new Map<string, ForgeState>();
+  private readonly chests = new Map<string, Map<string, Reward | null>>();
+
   private readonly sessions = new Map<string, SessionRecord>();
   private readonly matches = new Map<string, MatchRecord>();
 
@@ -68,36 +66,40 @@ export class InMemoryRepository implements AppRepository {
   }
 
   async getUserEquipment(userId: string): Promise<EquippedLoadout> {
-    if (!this.users.has(userId)) throw new Error("Usuário não encontrado.");
-    const saved = this.equipment.get(userId);
-    return saved ? { ...saved } : { ...DEFAULT_EQUIPPED_LOADOUT };
+    const [state, profile] = await Promise.all([this.getForge(userId), this.profileStats(userId)]);
+    return loadout(state, profile?.experience);
   }
-
-  async updateUserEquipment(userId: string, equipped: EquippedLoadout): Promise<void> {
-    if (!this.users.has(userId)) throw new Error("Usuário não encontrado.");
-    this.equipment.set(userId, { ...equipped });
+  async getForge(userId: string) {
+    return structuredClone(this.forges.get(userId) ?? initialForge());
   }
-
-  async getLoot(userId: string): Promise<LootState> {
+  async changeForge<T>(userId: string, change: (state: ForgeState) => T) {
+    const state = structuredClone(this.forges.get(userId) ?? initialForge());
+    const result = change(state);
+    this.forges.set(userId, state);
+    return result;
+  }
+  async pendingChests(userId: string): Promise<string[]> {
     const chests = Array.from(this.chests.get(userId) ?? [])
       .filter(([, item]) => item === null)
       .map(([id]) => id);
-    return { quantities: { ...this.inventory.get(userId) }, chests };
+    return chests;
   }
-
-  async openChest(userId: string, matchId: string): Promise<EquipmentId | null> {
+  async getLoot(userId: string): Promise<LootState> {
+    return { quantities: quantities(await this.getForge(userId)), chests: await this.pendingChests(userId) };
+  }
+  async claimChest(userId: string, matchId: string) {
     const chests = this.chests.get(userId);
     if (!chests?.has(matchId)) return null;
     const previous = chests.get(matchId);
     if (previous) return previous;
-    const items = this.inventory.get(userId) ?? {};
-    const item = drawReward(items);
-    items[item] = (items[item] ?? 0) + 1;
-    this.inventory.set(userId, items);
-    chests.set(matchId, item);
-    return item;
+    return this.changeForge(userId, (state) => {
+      const participant = this.matches.get(matchId)?.participants.find((p) => p.userId === userId);
+      if (!participant) return null;
+      const reward = grantChest(state, participant.outcome === "WIN");
+      chests.set(matchId, reward);
+      return reward;
+    });
   }
-
   async createSession(session: SessionRecord): Promise<void> {
     this.sessions.set(session.tokenHash, { ...session });
   }
@@ -117,7 +119,7 @@ export class InMemoryRepository implements AppRepository {
     if (this.matches.has(record.id)) return false;
     this.matches.set(record.id, structuredClone(record));
     for (const { userId } of record.participants) {
-      const chests = this.chests.get(userId) ?? new Map<string, EquipmentId | null>();
+      const chests = this.chests.get(userId) ?? new Map<string, Reward | null>();
       chests.set(record.id, null);
       this.chests.set(userId, chests);
     }

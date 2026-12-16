@@ -15,7 +15,7 @@ import {
   type ResolvedProjectile,
   type RoomState,
 } from "@ddtank/shared";
-import { socket } from "./socket";
+import { socket as lobbySocket } from "./socket";
 import { carveTerrainLayer, createTerrainLayer, type TerrainLayer } from "./terrainLayer";
 import { ShotDirector } from "./shotDirector";
 import { playHeal } from "./soundEngine";
@@ -58,7 +58,7 @@ function send(emit: (ack: (res: AckResponse) => void) => void): Promise<string |
  * Estado da partida no cliente. Fica no App (sempre montado) para não perder
  * o match:state que chega logo após o room:state de início de partida.
  */
-export function useMatchState() {
+export function useMatchState(socket = lobbySocket) {
   const [snapshot, setSnapshot] = useState<MatchSnapshot | null>(null);
   const aimHoldRef = useRef(false);
 
@@ -214,7 +214,7 @@ export function useMatchState() {
       socket.off(SOCKET_EVENTS.MATCH_ENDED, onEnded);
       socket.off(SOCKET_EVENTS.ROOM_STATE, onRoom);
     };
-  }, [effects]);
+  }, [effects,socket]);
 
   const actions = useMemo<MatchActions>(
     () => ({
@@ -245,7 +245,7 @@ export function useMatchState() {
         });
       },
     }),
-    [],
+    [socket],
   );
 
   return { snapshot, actions, effects };

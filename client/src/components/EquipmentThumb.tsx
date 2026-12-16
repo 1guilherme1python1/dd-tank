@@ -1,9 +1,17 @@
 import { useEffect, useRef } from "react";
-import type { EquipmentItem } from "@ddtank/shared";
+import { GLOW, type EquipmentItem } from "@ddtank/shared";
 import { pirateRenderer } from "../lib/pirate";
 
 // Reduz a arte das peças com suavização, preservando os detalhes em telas pequenas.
-export default function EquipmentThumb({ item, size = 38 }: { item: EquipmentItem; size?: number }) {
+export default function EquipmentThumb({
+  item,
+  level = 0,
+  size = 38,
+}: {
+  item: EquipmentItem;
+  level?: number;
+  size?: number;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
   const pixels = Math.round(size * (window.devicePixelRatio || 1));
   useEffect(() => {
@@ -25,7 +33,12 @@ export default function EquipmentThumb({ item, size = 38 }: { item: EquipmentIte
       width={pixels}
       height={pixels}
       aria-hidden="true"
-      style={{ width: size, height: size, imageRendering: "auto" }}
+      style={{
+        filter: GLOW[level] ? "drop-shadow(0 0 5px " + GLOW[level] + ")" : undefined,
+        width: size,
+        height: size,
+        imageRendering: "auto",
+      }}
     />
   );
 }

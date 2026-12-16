@@ -1,11 +1,5 @@
-import {
-  WORLD_HEIGHT,
-  WORLD_WIDTH,
-  carveCrater,
-  generateTerrainMask,
-  type Crater,
-  type MapId,
-} from "@ddtank/shared";
+import { finishTerrain } from "./landscape";
+import { WORLD_HEIGHT, WORLD_WIDTH, carveCrater, generateTerrainMask, type Crater, type MapId } from "@ddtank/shared";
 import { PIXEL, getPixelAssets, hash01, type PixelAssets } from "./pixelAssets";
 
 type RGB = readonly [number, number, number];
@@ -113,48 +107,6 @@ function paintPixelTerrain(mask: Uint8Array, tile: ImageData): ImageData {
   return image;
 }
 
-/**
- * Faixa de grama em blocos de 4 px sobre a superfície voltada para o ar.
- * source-atop: só pinta sobre o terreno, então os blocos nunca vazam para o ar.
- */
-function paintGrass(ctx: CanvasRenderingContext2D, mask: Uint8Array): void {
-  ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  for (let bx = 0; bx * PIXEL < WORLD_WIDTH; bx++) {
-    const x = bx * PIXEL + 2;
-    let surface = -1;
-    for (let y = 0; y < WORLD_HEIGHT; y++) {
-      if (mask[y * WORLD_WIDTH + x] === 1) {
-        surface = y;
-        break;
-      }
-    }
-    if (surface < 0) continue;
-    const top = Math.floor(surface / PIXEL) * PIXEL;
-    const px = bx * PIXEL;
-
-    ctx.globalCompositeOperation = "source-atop";
-    ctx.fillStyle = hash01(bx, 7) > 0.3 ? "#8cd644" : "#7cc73a";
-    ctx.fillRect(px, top, PIXEL, PIXEL);
-    ctx.fillStyle = "#4ea832";
-    ctx.fillRect(px, top + PIXEL, PIXEL, PIXEL);
-    if (hash01(bx, 11) > 0.6) {
-      ctx.fillStyle = "#2b6e24";
-      ctx.fillRect(px, top + 2 * PIXEL, PIXEL, PIXEL);
-    }
-
-    // Tufo de flor ocasional, sobre a grama (fica no ar, por isso source-over).
-    if (hash01(bx, 31) > 0.93) {
-      ctx.globalCompositeOperation = "source-over";
-      ctx.fillStyle = "#fde047";
-      ctx.fillRect(px, top - PIXEL, PIXEL, PIXEL);
-      ctx.fillStyle = "#fb7185";
-      ctx.fillRect(px - PIXEL, top - PIXEL, PIXEL, PIXEL);
-    }
-  }
-  ctx.restore();
-}
-
 /** Pinta a base do mapa (sem craters) a partir da máscara. */
 function paintBase(layer: TerrainLayer, assets: PixelAssets): void {
   layer.mask = generateTerrainMask(layer.mapId);
@@ -162,10 +114,10 @@ function paintBase(layer: TerrainLayer, assets: PixelAssets): void {
   const pixel = layer.mapId === "meadow" && assets.dirtTile !== null;
   if (pixel && assets.dirtTile) {
     layer.ctx.putImageData(paintPixelTerrain(layer.mask, assets.dirtTile), 0, 0);
-    paintGrass(layer.ctx, layer.mask);
   } else {
     layer.ctx.putImageData(paintTerrain(layer.mask, PALETTES[layer.mapId]), 0, 0);
   }
+  finishTerrain(layer.ctx, layer.mask, layer.mapId);
   layer.pixelStyle = pixel;
   layer.assetVersion = assets.version;
 }
@@ -200,8 +152,7 @@ export function syncTerrainLayer(layer: TerrainLayer, assets: PixelAssets): void
   if (layer.assetVersion === assets.version) return;
   paintBase(layer, assets);
   for (const crater of layer.craters) {
-    applyCraterVisual(layer, crater);
-    carveCrater(layer.mask, crater);
+    applyCrater(layer, crater);
   }
 }
 
@@ -225,42 +176,43 @@ function paintCharredBlocks(ctx: CanvasRenderingContext2D, crater: Crater): void
   ctx.restore();
 }
 
-/** Parte visual de uma cratera: miolo removido e borda chamuscada. Não mexe na máscara. */
-function applyCraterVisual(layer: TerrainLayer, crater: Crater): void {
-  const { ctx } = layer;
+/** Usa a máscara final para recortar a arte sem suavizar a borda da cratera. */
+function applyCrater(layer: TerrainLayer, crater: Crater): void {
+  const { ctx, mask } = layer;
   const { x, y, radius } = crater;
-
+  carveCrater(mask, crater);
   if (layer.pixelStyle) {
-    ctx.save();
-    ctx.globalCompositeOperation = "destination-out";
-    ctx.beginPath();
-    ctx.arc(x, y, radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
     paintCharredBlocks(ctx, crater);
-    return;
+  } else {
+    ctx.save();
+    ctx.globalCompositeOperation = "source-atop";
+    ctx.strokeStyle = PALETTES[layer.mapId].charred;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(x, y, radius + 1, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   }
 
-  ctx.save();
-  // Borda: desenhada só sobre o terreno que já existe.
-  ctx.globalCompositeOperation = "source-atop";
-  ctx.strokeStyle = PALETTES[layer.mapId].charred;
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.arc(x, y, radius + 1, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Miolo: remove o terreno dentro do raio.
-  ctx.globalCompositeOperation = "destination-out";
-  ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+  const left = Math.max(0, Math.ceil(x - radius));
+  const right = Math.min(WORLD_WIDTH - 1, Math.floor(x + radius));
+  const bottom = Math.min(WORLD_HEIGHT - 1, Math.floor(y + radius));
+  for (let row = Math.max(0, Math.ceil(y - radius)); row <= bottom; row++) {
+    let col = left;
+    while (col <= right) {
+      if (mask[row * WORLD_WIDTH + col]) {
+        col++;
+        continue;
+      }
+      const start = col;
+      while (col <= right && !mask[row * WORLD_WIDTH + col]) col++;
+      ctx.clearRect(start, row, col - start, 1);
+    }
+  }
 }
 
 /** Aplica uma cratera: visual (miolo + borda) e máscara lógica. */
 export function carveTerrainLayer(layer: TerrainLayer, crater: Crater): void {
   layer.craters.push(crater);
-  applyCraterVisual(layer, crater);
-  carveCrater(layer.mask, crater);
+  applyCrater(layer, crater);
 }

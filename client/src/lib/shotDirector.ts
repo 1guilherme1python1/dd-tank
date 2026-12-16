@@ -86,12 +86,7 @@ function hash(seed: number): number {
   return x - Math.floor(x);
 }
 
-interface Flight {
-  projectile: ResolvedProjectile;
-  /** performance.now() em que o projétil é lançado (disparo + atraso). */
-  startedAt: number;
-  /** Disparo do Power (isPowerShot do servidor). Vale para todos os projéteis do disparo. */
-  power: boolean;
+interface Flight extends ShotAnim {
   /** Já saiu do canhão (muzzle, som e, no avião, anel de partida). */
   started: boolean;
 }
@@ -124,6 +119,7 @@ export class ShotDirector {
     this.flush(now);
     for (const projectile of payload.projectiles) {
       this.flights.push({
+        shooterId: payload.shooterId,
         projectile,
         startedAt: now + projectile.launchDelayMs,
         started: false,
@@ -184,7 +180,7 @@ export class ShotDirector {
     this.fx = this.fx.filter((fx) => now - fx.at < lifetime(fx));
     const shots: ShotAnim[] = this.flights
       .filter((f) => now >= f.startedAt)
-      .map((f) => ({ projectile: f.projectile, startedAt: f.startedAt, power: f.power }));
+      .map(({ shooterId, projectile, startedAt, power }) => ({ shooterId, projectile, startedAt, power }));
     return { now, shots, fx: this.fx };
   }
 

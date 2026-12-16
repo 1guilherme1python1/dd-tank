@@ -83,6 +83,34 @@ describe("Treinamento solo", () => {
     assert.equal(motion.sample({ ...player, x: 600 }, 240, true, false).walk, 0);
   });
 
+  it("sincroniza o rastejo com a distância e levanta ao carregar ou parar", () => {
+    const { player } = practice("meadow");
+    for (const dir of [-1, 1]) {
+      const motion = new CharacterMotion();
+      motion.sample(player, 100, true, false);
+      const at = (i: number) => ({ ...player, x: player.x + dir * i * 4 });
+      for (let i = 1; i <= 10; i++) motion.sample(at(i), 100 + i * 50, true, false);
+      const crawling = motion.sample(at(10), 670, true, false);
+      assert.ok(crawling.walk > 0.95);
+      assert.ok(Math.abs(crawling.step - 2 * Math.PI) < 0.04);
+      const aiming = motion.sample(at(10), 810, true, true);
+      assert.ok(aiming.walk < 0.02 && aiming.brace > 0.7);
+      assert.ok(motion.sample(at(10), 960, true, false).walk < 0.01);
+    }
+  });
+
+  it("acompanha a distância na rampa sem avançar o ciclo em queda vertical", () => {
+    const { player } = practice("meadow");
+    const motion = new CharacterMotion();
+    motion.sample(player, 100, true, false);
+    const slope = motion.sample({ ...player, x: player.x + 4, y: player.y - 3 }, 150, true, false);
+    const distance = Math.hypot(slope.x - player.x, slope.y - player.y);
+    assert.ok(Math.abs(slope.step - distance * 2 * Math.PI / 40) < 1e-8);
+    const falling = new CharacterMotion();
+    falling.sample(player, 100, true, false);
+    assert.equal(falling.sample({ ...player, y: player.y + 20 }, 150, true, false).step, 0);
+  });
+
   it("interrompe o voo no acerto e deixa passar pelo alvo já marcado", () => {
     const { mask, field, player } = practice("meadow");
     const before = mask.slice();

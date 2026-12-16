@@ -1,8 +1,11 @@
 import type {
   ApiErrorResponse,
+  ProductId,
   AuthSessionResponse,
   BackpackResponse,
   ChestResponse,
+  ForgeRequest,
+  ForgeResponse,
   LeaderboardResponse,
   LoginRequest,
   MatchHistoryResponse,
@@ -63,6 +66,12 @@ export const authApi = {
 
   backpack: (token: string) => call<BackpackResponse>("/backpack", { headers: bearer(token) }),
 
+  buy: (token: string, product: ProductId, serial: number) =>
+    call<BackpackResponse>("/shop/buy", {
+      method: "POST",
+      headers: bearer(token),
+      body: JSON.stringify({ product, serial }),
+    }),
   openChest: (token: string, matchId: string) =>
     call<ChestResponse>("/backpack/chests/open", {
       method: "POST",
@@ -70,6 +79,14 @@ export const authApi = {
       body: JSON.stringify({ matchId }),
     }),
 
+  strengthen: (token: string, body: ForgeRequest) =>
+    call<ForgeResponse>("/backpack/strengthen", { method: "POST", headers: bearer(token), body: JSON.stringify(body) }),
+  recycle: (token: string, uid: string) =>
+    call<BackpackResponse>("/backpack/recycle", {
+      method: "POST",
+      headers: bearer(token),
+      body: JSON.stringify({ uid }),
+    }),
   equipItem: (token: string, body: UpdateEquipmentRequest) =>
     call<BackpackResponse>("/backpack/equip", {
       method: "PATCH",

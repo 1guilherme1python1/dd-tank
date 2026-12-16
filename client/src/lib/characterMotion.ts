@@ -20,12 +20,19 @@ export class CharacterMotion {
       this.walk = 0;
       this.until = 0;
     } else {
-      if (delta) this.until = now + 95;
+      if (delta) this.until = now + 100;
+      const from = this.x;
+      const fromY = this.y;
       const blend = 1 - Math.exp(-dt / 32);
       this.x += (player.x - this.x) * blend;
       this.y += (player.y - this.y) * blend;
-      this.walk += ((now < this.until ? 1 : 0) - this.walk) * (1 - Math.exp(-dt / 55));
-      this.step += (dt * this.walk * Math.PI) / 205;
+      const crawling = !charging && now < this.until;
+      this.walk += ((crawling ? 1 : 0) - this.walk) * (1 - Math.exp(-dt / (charging ? 28 : 58)));
+      // Uma passada completa a cada 40 pixels percorridos, inclusive nos clientes remotos.
+      const dx = Math.abs(this.x - from);
+      // Inclui a subida da rampa, sem transformar quedas verticais em passadas.
+      const dy = Math.min(dx, Math.abs(this.y - fromY));
+      this.step += (Math.hypot(dx, dy) * 2 * Math.PI) / 40;
     }
     this.brace += ((charging ? 1 : 0) - this.brace) * (1 - Math.exp(-dt / 95));
     this.target = player.x;

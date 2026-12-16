@@ -4,6 +4,7 @@ import {
   DEFAULT_AIM_ANGLE,
   MAX_MOVE_ENERGY,
   PROJECTILE_RADIUS,
+  combatBonuses,
   computeCharacterStats,
   computeTerrainSlopeDeg,
   createItemCharges,
@@ -67,7 +68,9 @@ export function trainingState(
   equipped: EquippedLoadout,
   xp: number,
 ): MatchState {
-  const hp = computeCharacterStats(equipped).hp;
+  const stats = computeCharacterStats(equipped);
+  const hp = stats.hp;
+  const energy = MAX_MOVE_ENERGY + combatBonuses(stats).extraEnergy;
   const player: MatchPlayerState = {
     playerId: user.id,
     nickname: user.displayName,
@@ -87,8 +90,8 @@ export function trainingState(
     maxAimAngle: field.bounds.max,
     hp,
     maxHp: hp,
-    moveEnergy: MAX_MOVE_ENERGY,
-    maxMoveEnergy: MAX_MOVE_ENERGY,
+    moveEnergy: energy,
+    maxMoveEnergy: energy,
     items: createItemCharges(),
     armedItems: [],
     combatItems: [],

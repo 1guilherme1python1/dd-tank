@@ -37,7 +37,7 @@ function errorText(result: Outcome): string {
   return result.error;
 }
 
-function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "meadow") {
+function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "meadow", random = () => 0.5) {
   const limiter = new FailureRateLimiter({ maxFailures: 5, windowMs: 60_000, now: () => Date.now() });
   const room = new RoomManager({
     maxPlayers: 4,
@@ -46,7 +46,7 @@ function setup(nicknames: string[], mode: GameMode = "2v2", mapId: MapId = "mead
     scheduler: noopScheduler,
   });
   const clock = new FakeClock();
-  const match = new MatchManager({ clock, random: () => 0.5 });
+  const match = new MatchManager({ clock, random });
   const events: MatchEvent[] = [];
   match.onEvent((e) => events.push(e));
   const seats = nicknames.map((nickname, i) => {
@@ -502,10 +502,10 @@ describe("pendências da Task 5", () => {
 
 describe("bônus de equipamentos nos acertos", () => {
   it("aplica ataque, crítico e defesa juntos antes de arredondar o dano", () => {
-    const { room, match, events } = setup(["Ana", "Beto"]);
+    const { room, match, events } = setup(["Ana", "Beto"], "2v2", "meadow", () => 0.2);
     const state = room.getState();
     match.reset();
-    // 26 de sorte extra = 52% de chance. O sorteio do teste é fixo em 50%.
+    // 37 de sorte extra = 22,2% de chance. O sorteio do teste é fixo em 20%.
     state.players[0].equipped = {
       weapon: "plunger_fun",
       hat: "hat_moon",
@@ -530,8 +530,8 @@ describe("bônus de equipamentos nos acertos", () => {
     );
     const entry = projectile.damages.find((d) => d.playerId === beto.playerId);
     assert.ok(base && entry);
-    // +16 ATQ, +10 DEF e crítico de 20%.
-    assert.equal(entry.amount, Math.round(base.amount * 1.064 * 1.2 * 0.96));
+    // +20 ATQ, +16 DEF e crítico de 20%.
+    assert.equal(entry.amount, Math.round(base.amount * 1.08 * 1.2 * 0.952));
     assert.ok(stateOf(match).notices.some((text) => text.includes("crítico")));
   });
 });

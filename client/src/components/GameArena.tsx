@@ -98,6 +98,7 @@ function ThinBar({ label, value, max, fill }: { label: string; value: number; ma
 }
 
 interface Props {
+  expedition?: { title: string; boss?: boolean; summary: React.ReactNode };
   token?: string;
   room: RoomState;
   me: Player;
@@ -114,6 +115,7 @@ interface Props {
  * (jogador e status, vento e relógio, minimapa e itens) e uma faixa de comando embaixo.
  */
 export default function GameArena({
+  expedition,
   token,
   room,
   me,
@@ -362,7 +364,7 @@ export default function GameArena({
                 className="pixel-label self-start border-2 border-[#1b0d06] px-1 text-[12px] leading-tight text-white"
                 style={{ background: teamTag.color }}
               >
-                {teamTag.label}
+                {expedition ? "PvE Solo" : teamTag.label}
               </span>
             )}
             <div className="pixel-bar-track h-[12px] w-full">
@@ -383,13 +385,14 @@ export default function GameArena({
                     className="h-2 w-2 shrink-0 border border-[#1a0d06]"
                     style={{ backgroundColor: p.color, width: 8, height: 8 }}
                   />
-                  <LevelBadge level={p.level ?? 1} size={22} />
+                  {!expedition && <LevelBadge level={p.level ?? 1} size={22} />}
                   <span className={`pixel-label flex-1 truncate text-[13px] text-amber-50 ${p.alive ? "" : "line-through"}`}>
                     {p.nickname}
                   </span>
                   <span className="pixel-bar-track h-[6px] w-14 shrink-0">
                     <span className="pixel-bar-fill" style={{ width: `${ratio * 100}%`, background: hpFill(ratio) }} />
                   </span>
+                  {expedition && <span className="text-xs font-bold text-amber-100">{p.hp}/{p.maxHp}</span>}
                   {!p.connected && <span className="pixel-label text-[12px] text-amber-300">off</span>}
                 </li>
               );
@@ -438,21 +441,25 @@ export default function GameArena({
         </div>
       </div>
 
+      {expedition?.boss && others[0]?.alive && others[0].hp <= others[0].maxHp / 2 && (
+        <span className="pixel-panel-soft absolute left-3 top-[160px] px-2 py-1 font-bold text-orange-300">Fúria do kraken · +20% de dano</span>
+      )}
+
       {/* Topo direito: minimapa em moldura de madeira, controles, itens 1 e 2 e dois slots bloqueados */}
       {/* Fila de turnos por delay, logo abaixo do vento */}
-      <div className="pointer-events-none absolute left-1/2 top-[92px] z-10 -translate-x-1/2">
+      {!expedition && <div className="pointer-events-none absolute left-1/2 top-[92px] z-10 -translate-x-1/2">
         <TurnQueue
           order={state.turnOrderPreview
             .map((id) => state.players.find((p) => p.playerId === id))
             .filter((p): p is NonNullable<typeof p> => p !== undefined && p.alive)}
           extraTurn={state.isExtraTurn && state.turnPhase === "AIMING"}
         />
-      </div>
+      </div>}
 
       <div className="pointer-events-none absolute right-3 top-3 z-10 flex flex-col items-end gap-2">
         <div className="pixel-panel pointer-events-auto flex flex-col gap-1 p-1.5">
           <div className="pixel-label flex items-center justify-between gap-3 px-0.5 text-[13px] uppercase text-amber-100">
-            <span className="truncate">{map?.name ?? state.mapId}</span>
+            <span className="truncate">{expedition?.title ?? map?.name ?? state.mapId}</span>
             <span className="pixel-font text-[8px] text-amber-200">T{state.turnNumber}</span>
           </div>
           <MiniMap state={state} layer={layer} localPlayerId={me.id} />
@@ -559,8 +566,8 @@ export default function GameArena({
             <div className="flex items-center gap-4">
               <Trophy />
               <div className="flex flex-col items-start">
-                <Plaque className="text-xs uppercase tracking-[0.25em] text-amber-200">Fim de partida</Plaque>
-                <p className="font-display text-3xl font-bold text-[#3b2314]">{winnerText(state.winner)}</p>
+                <Plaque className="text-xs uppercase tracking-[0.25em] text-amber-200">{expedition?.title ?? "Fim de partida"}</Plaque>
+                <p className="font-display text-3xl font-bold text-[#3b2314]">{expedition && state.winner.type==="TEAM"?(state.winner.team==="RED"?"Fase concluída!":"Derrota"):winnerText(state.winner)}</p>
               </div>
             </div>
 
@@ -581,7 +588,7 @@ export default function GameArena({
               </div>
             )}
             {token && state.chestId && <ChestReward key={state.chestId} token={token} matchId={state.chestId} />}
-            {me.isAdmin ? (
+            {expedition ? expedition.summary : me.isAdmin ? (
               <div className="flex flex-col items-center gap-2">
                 <div className="flex flex-wrap justify-center gap-2">
                   <GameButton tone="gold" onClick={onRematch} disabled={rematchReason !== null} className="text-lg">

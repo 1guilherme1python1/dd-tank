@@ -1,3 +1,4 @@
+import { registerExpeditions } from "../match/pve.js";
 import { randomUUID } from "node:crypto";
 import type { Server, Socket } from "socket.io";
 import {
@@ -40,6 +41,7 @@ function respond<T>(ack: ((res: T) => void) | undefined, res: T): void {
  * Única camada que conhece sockets: RoomManager e MatchManager não emitem nada.
  */
 export function registerRoomHandlers(io: AppServer, room: RoomManager, match: MatchManager, deps: SocketDeps): void {
+  registerExpeditions(io, deps);
   /** Id da partida em andamento. Gravada uma única vez, quando ela termina. */
   let currentMatchId: string | null = null;
   let finishedMatchId: string | undefined;

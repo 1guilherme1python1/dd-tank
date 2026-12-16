@@ -1,3 +1,4 @@
+import { purchase, equip, loadout, quantities, strengthen, recycle, ForgeError } from "../db/forge.js";
 import express, { Router, type NextFunction, type Request, type Response } from "express";
 import {
   EQUIPMENT_CATALOG,
@@ -5,6 +6,7 @@ import {
   LEADERBOARD_SIZE,
   EQUIPMENT_IDS,
   type ChestResponse,
+  type ForgeRequest,
   computeCharacterStats,
   isEquipmentId,
   isEquipmentSlot,
@@ -115,16 +117,21 @@ export function createApiRouter(deps: ApiDeps): Router {
   );
 
   async function backpack(userId: string): Promise<BackpackResponse> {
-    const [equipped, loot, profile] = await Promise.all([
-      deps.repo.getUserEquipment(userId),
-      deps.repo.getLoot(userId),
+    const [forge, chests, profile] = await Promise.all([
+      deps.repo.getForge(userId),
+      deps.repo.pendingChests(userId),
       deps.repo.profileStats(userId),
     ]);
+    const equipped = loadout(forge, profile?.experience);
+    if (!equipped.weapon) delete forge.worn.weapon;
+    const counts = quantities(forge);
     return {
-      ...loot,
+      forge,
+      chests,
+      quantities: counts,
       experience: profile?.experience ?? 0,
       equipped,
-      inventory: EQUIPMENT_IDS.filter((id) => loot.quantities[id]),
+      inventory: EQUIPMENT_IDS.filter((id) => counts[id]),
       stats: computeCharacterStats(equipped),
     };
   }
@@ -136,9 +143,9 @@ export function createApiRouter(deps: ApiDeps): Router {
       if (!user) return;
       const { matchId } = bodyOf(req);
       if (typeof matchId !== "string" || !matchId || matchId.length > 128) return sendError(res, 400, "Baú inválido.");
-      const itemId = await deps.repo.openChest(user.id, matchId);
-      if (!itemId) return sendError(res, 404, "Baú não encontrado.");
-      const body: ChestResponse = { itemId, backpack: await backpack(user.id) };
+      const reward = await deps.repo.claimChest(user.id, matchId);
+      if (!reward) return sendError(res, 404, "Baú não encontrado.");
+      const body: ChestResponse = { ...reward, backpack: await backpack(user.id) };
       res.json(body);
     }),
   );
@@ -170,19 +177,58 @@ export function createApiRouter(deps: ApiDeps): Router {
           return sendError(res, 400, "Este item não pertence a este slot.");
         }
       }
-      const equipped = await deps.repo.getUserEquipment(user.id);
-      if (rawItemId === null || rawItemId === undefined) {
-        delete equipped[input.slot];
-      } else {
-        const { quantities } = await deps.repo.getLoot(user.id);
-        if (!quantities[rawItemId]) return sendError(res, 403, "Este item ainda não está na sua mochila.");
-        equipped[input.slot] = rawItemId;
+      const slot = input.slot;
+      const uid = input.uid;
+      if (uid !== undefined && typeof uid !== "string") return sendError(res, 400, "Cópia inválida.");
+      try {
+        const xp = slot === "weapon" ? (await deps.repo.profileStats(user.id))?.experience : 0;
+        await deps.repo.changeForge(user.id, (state) => equip(state, { slot, itemId: rawItemId ?? null, uid }, xp));
+      } catch (err) {
+        if (err instanceof ForgeError) return sendError(res, 403, err.message);
+        throw err;
       }
-      await deps.repo.updateUserEquipment(user.id, equipped);
-      deps.onEquipmentChanged?.(user.id, equipped);
-      res.json(await backpack(user.id));
+      const data = await backpack(user.id);
+      deps.onEquipmentChanged?.(user.id, data.equipped);
+      res.json(data);
     }),
   );
+  router.post(
+    "/shop/buy",
+    route(async (req, res) => {
+      const user = await requireUser(req, res, deps);
+      if (!user) return;
+      const { product, serial } = bodyOf(req);
+      try {
+        const xp = (await deps.repo.profileStats(user.id))?.experience;
+        await deps.repo.changeForge(user.id, (state) => purchase(state, product, serial, xp));
+        res.json(await backpack(user.id));
+      } catch (e) {
+        if (e instanceof ForgeError) return sendError(res, 409, e.message);
+        throw e;
+      }
+    }),
+  );
+  for (const action of ["strengthen", "recycle"]) {
+    router.post(
+      "/backpack/" + action,
+      route(async (req, res) => {
+        const user = await requireUser(req, res, deps);
+        if (!user) return;
+        const input = bodyOf(req);
+        try {
+          const result = await deps.repo.changeForge(user.id, (state) =>
+            action === "strengthen" ? strengthen(state, input as unknown as ForgeRequest) : recycle(state, input.uid),
+          );
+          const data = await backpack(user.id);
+          deps.onEquipmentChanged?.(user.id, data.equipped);
+          res.json(result ? { ...result, backpack: data } : data);
+        } catch (err) {
+          if (err instanceof ForgeError) return sendError(res, 409, err.message);
+          throw err;
+        }
+      }),
+    );
+  }
 
   router.get(
     "/leaderboard",

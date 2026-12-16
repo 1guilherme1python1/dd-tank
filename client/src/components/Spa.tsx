@@ -180,8 +180,7 @@ export default function Spa({ avatarId, equipped, onExit }: Props) {
         z + cos * reach,
       );
       camera.lookAt(x, target, z);
-      const elevation = Math.atan2(camera.position.y - target, reach);
-      garden.update(t, travel, x, z, facing, yaw, elevation, walk, sit, jump, wave);
+      garden.update(t, travel, x, z, facing, walk, sit, jump, wave);
       renderer.render(scene, camera);
       raf = requestAnimationFrame(draw);
     }

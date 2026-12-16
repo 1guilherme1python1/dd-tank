@@ -1,31 +1,34 @@
 import { useSyncExternalStore } from "react";
-import { WORLD_HEIGHT, WORLD_WIDTH } from "@ddtank/shared";
+import { WORLD_HEIGHT, WORLD_WIDTH, type MapId } from "@ddtank/shared";
 
 /** Altura do personagem no mundo (px). Os pés ficam em y + PLAYER_RADIUS. */
 export const CHARACTER_HEIGHT = 64;
 /** Lado do bloco de pixel art usado em partículas e terreno. */
 export const PIXEL = 4;
 const TILE_SIZE = 256;
+export const SCENERY: Record<MapId, string> = {
+  meadow: "/assets/valley.webp",
+  canyon: "/assets/sunset.webp",
+  islands: "/assets/moonsea.webp",
+};
 
 export interface PixelAssets {
   /** Incrementa quando o conjunto muda; a camada de terreno é refeita ao perceber a mudança. */
   version: number;
-  /** Fundo 1600×900 do mapa meadow. */
-  meadowBg: HTMLCanvasElement | null;
+  backgrounds: Partial<Record<MapId, HTMLCanvasElement>>;
   /** Textura de terra 256×256, repetível. */
   dirtTile: ImageData | null;
 }
 
 /** Caminhos tentados em ordem. Cobre a pasta pixel/ e a raiz de assets, e os formatos .png/.jpg/.jpeg. */
 const CANDIDATES = {
-  meadowBg: ["/assets/pixel/bg-meadow", "/assets/bg-meadow"],
   dirtTile: ["/assets/pixel/dirt-tile", "/assets/dirt-tile"],
 } as const;
 const EXTENSIONS = [".png", ".jpg", ".jpeg", ".svg"];
 
 let current: PixelAssets = {
   version: 0,
-  meadowBg: null,
+  backgrounds: {},
   dirtTile: null,
 };
 const listeners = new Set<() => void>();
@@ -118,6 +121,45 @@ function squareCrop(src: HTMLCanvasElement): HTMLCanvasElement {
   return out;
 }
 
+// Arbustos em planos sucessivos atrás das colinas, visíveis também pelas crateras.
+function valleyGrove(c: CanvasRenderingContext2D) {
+  const palettes = [
+    ["#bfdf71", "#7ac672", "#349e79", "#32847b"],
+    ["#a6d742", "#55b052", "#217660", "#1f5c56"],
+    ["#8abb40", "#38843d", "#185446", "#12383d"],
+  ];
+  c.save();
+  for (const [layer, colors] of palettes.entries()) {
+    const base = 526 + layer * 92;
+    c.fillStyle = colors[3];
+    c.fillRect(0, base + 48, WORLD_WIDTH, WORLD_HEIGHT);
+    for (let x = -30; x < WORLD_WIDTH + 70; x += 29) {
+      const y = base + Math.sin(x * 0.016 + layer) * 21 + hash01(x, layer) * 32;
+      const r = 40 + hash01(x, layer + 32) * 35;
+      const g = c.createLinearGradient(0, y - r, 0, y + r);
+      colors.forEach((color, k) => g.addColorStop(k / 3, color));
+      c.fillStyle = g;
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fill();
+      for (let k = 0; k < 25; k++) {
+        const a = Math.PI * (1 + hash01(x + layer, k));
+        const u = x + Math.cos(a) * r * 0.88,
+          v = y + Math.sin(a) * r * 0.92;
+        c.fillStyle = g;
+        c.beginPath();
+        c.arc(u, v, 6 + hash01(x, k) * 10, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = colors[k % 2];
+        c.beginPath();
+        c.ellipse(u + 1, v - 8, 5, 2, a, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+  }
+  c.restore();
+}
+
 function processBackground(img: HTMLImageElement): HTMLCanvasElement {
   return resample(toCanvas(img), WORLD_WIDTH, WORLD_HEIGHT, true);
 }
@@ -140,17 +182,24 @@ export function preloadPixelAssets(): void {
       return null;
     });
 
+  const backgrounds: PixelAssets["backgrounds"] = {};
+  const loadBackground = async (map: MapId) => {
+    const img = new Image();
+    img.src = SCENERY[map];
+    await img.decode();
+    const canvas = processBackground(img);
+    const ctx = canvas.getContext("2d");
+    if (ctx && map === "meadow") valleyGrove(ctx);
+    backgrounds[map] = canvas;
+  };
   Promise.all([
-    safe("bg-meadow", async () => {
-      const img = await loadFirst(CANDIDATES.meadowBg);
-      return img ? processBackground(img) : null;
-    }),
+    Promise.all((Object.keys(SCENERY) as MapId[]).map((key) => safe(key, () => loadBackground(key)))),
     safe("dirt-tile", async () => {
       const img = await loadFirst(CANDIDATES.dirtTile);
       return img ? processTile(img) : null;
     }),
-  ]).then(([meadowBg, dirtTile]) => {
-    current = { version: current.version + 1, meadowBg, dirtTile };
+  ]).then(([, dirtTile]) => {
+    current = { version: current.version + 1, backgrounds, dirtTile };
     for (const listener of listeners) listener();
   });
 }

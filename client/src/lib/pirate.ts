@@ -1,12 +1,34 @@
 import {
   characterLook,
+  glowLevel,
   EQUIPMENT_SLOTS,
   type AvatarId,
   type EquippedLoadout,
   type EquipmentSlot,
 } from "@ddtank/shared";
 
+export type ModelPart =
+  | "face"
+  | "fringe"
+  | "hat"
+  | "glasses"
+  | "shoulder"
+  | "grip"
+  | "support"
+  | "boot"
+  | "greave"
+  | "bracer"
+  | "belt"
+  | "crest"
+  | "chest"
+  | "wing"
+  | "offhand"
+  | "ring"
+  | "weapon";
+
 interface Renderer {
+  modelPart(part: ModelPart, open?: number): void;
+  armorColors: string[] | null;
   icon(slot: EquipmentSlot): void;
   draw(
     ms: number,
@@ -19,10 +41,6 @@ interface Renderer {
       brace?: number;
       kick?: number;
       aim?: number;
-      view?: number;
-      rest?: number;
-      wave?: number;
-      leap?: number;
     },
   ): void;
 }
@@ -40,7 +58,7 @@ declare global {
 const contexts = new WeakMap<CanvasRenderingContext2D, Map<string, Renderer>>();
 
 export function pirateRenderer(ctx: CanvasRenderingContext2D, id: AvatarId, gear?: EquippedLoadout): Renderer {
-  const key = gear ? [id, ...EQUIPMENT_SLOTS.map((slot) => gear[slot])].join("|") : id;
+  const key = gear ? [id, glowLevel(gear), ...EQUIPMENT_SLOTS.map((slot) => gear[slot])].join("|") : id;
   let cache = contexts.get(ctx);
   if (!cache) {
     cache = new Map();

@@ -6,14 +6,14 @@ import {
   type AuthUser,
   type AvatarId,
   type EquippedLoadout,
-  type EquipmentId,
   type LootState,
+  type ForgeState,
   type InventoryCounts,
   type MatchHistoryEntry,
   type PlayerProfileStats,
 } from "@ddtank/shared";
 import { toHistoryEntry, toProfileStats } from "./derive.js";
-import { drawReward } from "./rewards.js";
+import { initialForge, grantChest, loadout, quantities, type Reward } from "./forge.js";
 import {
   UsernameTakenError,
   type AppRepository,
@@ -126,69 +126,68 @@ export class PostgresRepository implements AppRepository {
   }
 
   async getUserEquipment(userId: string): Promise<EquippedLoadout> {
-    const { rows } = await this.pool.query(`SELECT equipment_json FROM users WHERE id = $1`, [userId]);
+    const [state, profile] = await Promise.all([this.getForge(userId), this.profileStats(userId)]);
+    return loadout(state, profile?.experience);
+  }
+  // Legacy accounts are expanded deterministically, then saved on the first write.
+  async getForge(userId: string, db: pg.Pool | pg.PoolClient = this.pool): Promise<ForgeState> {
+    const { rows } = await db.query("SELECT forge_json,equipment_json FROM users WHERE id=$1", [userId]);
     if (!rows[0]) throw new Error("Usuário não encontrado.");
-    return sanitizeEquippedLoadout(rows[0].equipment_json);
-  }
-
-  async updateUserEquipment(userId: string, equipped: EquippedLoadout): Promise<void> {
-    const { rowCount } = await this.pool.query(`UPDATE users SET equipment_json = $2::jsonb WHERE id = $1`, [
-      userId,
-      JSON.stringify(equipped),
-    ]);
-    if (!rowCount) throw new Error("Usuário não encontrado.");
-  }
-
-  private async owned(userId: string, db: pg.Pool | pg.PoolClient): Promise<InventoryCounts> {
-    const { rows } = await db.query("SELECT item_id, quantity FROM user_inventory WHERE user_id=$1", [userId]);
+    if (rows[0].forge_json) return rows[0].forge_json;
+    const old = await db.query("SELECT item_id,quantity FROM user_inventory WHERE user_id=$1", [userId]);
     const counts: InventoryCounts = {};
-    for (const { item_id, quantity } of rows) if (isEquipmentId(item_id)) counts[item_id] = quantity;
-    return counts;
+    for (const { item_id, quantity } of old.rows) if (isEquipmentId(item_id)) counts[item_id] = quantity;
+    return initialForge(counts, sanitizeEquippedLoadout(rows[0].equipment_json));
   }
-
-  async getLoot(userId: string): Promise<LootState> {
+  async changeForge<T>(userId: string, change: (state: ForgeState) => T) {
+    return this.transact(userId, (state) => Promise.resolve(change(state)));
+  }
+  private async transact<T>(userId: string, change: (state: ForgeState, db: pg.PoolClient) => Promise<T>) {
+    const db = await this.pool.connect();
+    try {
+      await db.query("BEGIN");
+      await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [userId]);
+      const state = await this.getForge(userId, db);
+      const result = await change(state, db);
+      await db.query("UPDATE users SET forge_json=$2 WHERE id=$1", [userId, state]);
+      await db.query("COMMIT");
+      return result;
+    } catch (error) {
+      await db.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      db.release();
+    }
+  }
+  async pendingChests(userId: string): Promise<string[]> {
     const { rows } = await this.pool.query(
       "SELECT match_id FROM match_chests WHERE user_id=$1 AND reward_id IS NULL ORDER BY match_id",
       [userId],
     );
-    return { quantities: await this.owned(userId, this.pool), chests: rows.map((row) => row.match_id) };
+    return rows.map((r) => r.match_id);
   }
-
-  async openChest(userId: string, matchId: string): Promise<EquipmentId | null> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      // Serializa aberturas de baús distintos da mesma conta, inclusive em duas abas.
-      await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [userId]);
-      const keys = [userId, matchId];
-      const { rows } = await client.query(
-        "SELECT reward_id FROM match_chests WHERE user_id=$1 AND match_id=$2 FOR UPDATE",
-        keys,
+  async getLoot(userId: string): Promise<LootState> {
+    return { quantities: quantities(await this.getForge(userId)), chests: await this.pendingChests(userId) };
+  }
+  async claimChest(userId: string, matchId: string): Promise<Reward | null> {
+    return this.transact(userId, async (state, db) => {
+      const { rows } = await db.query(
+        `SELECT c.reward_id,c.forge_reward,p.outcome FROM match_chests c
+          JOIN match_participants p USING(user_id,match_id)
+          WHERE c.user_id=$1 AND c.match_id=$2 FOR UPDATE OF c`,
+        [userId, matchId],
       );
-      if (!rows.length) {
-        await client.query("ROLLBACK");
-        return null;
-      }
-      let item: EquipmentId = rows[0].reward_id;
-      if (!item) {
-        item = drawReward(await this.owned(userId, client));
-        await client.query(
-          `INSERT INTO user_inventory(user_id,item_id) VALUES($1,$2)
-          ON CONFLICT(user_id,item_id) DO UPDATE SET quantity=user_inventory.quantity+1`,
-          [userId, item],
-        );
-        await client.query("UPDATE match_chests SET reward_id=$3 WHERE user_id=$1 AND match_id=$2", [...keys, item]);
-      }
-      await client.query("COMMIT");
-      return item;
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
+      if (!rows.length) return null;
+      // Older receipts already credited equipment. Never grant or replay those as new chests.
+      if (rows[0].reward_id) return rows[0].reward_id === "coins_stones_v1" ? rows[0].forge_reward : null;
+      const reward = grantChest(state, rows[0].outcome === "WIN");
+      await db.query(
+        "UPDATE match_chests SET reward_id='coins_stones_v1',forge_reward=$3 WHERE user_id=$1 AND match_id=$2",
+        [userId, matchId, reward],
+      );
+      return reward;
+    });
   }
-
   async createSession(session: SessionRecord): Promise<void> {
     await this.pool.query(
       `INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)`,

@@ -78,6 +78,7 @@ function Practice({ user, equipped, xp, onExit, mapId, onMap }: Props & { mapId:
   const [layer] = useState(() => createTerrainLayer(mapId, []));
   const [spawn] = useState(() => trainingField(mapId, layer.mask));
   const [field, setField] = useState(spawn);
+  const [round, setRound] = useState(0);
   const bounds = useRef(field.bounds);
   const keys = useRef(new Set<string>());
   const moving = useRef<Facing | null>(null);
@@ -227,6 +228,7 @@ function Practice({ user, equipped, xp, onExit, mapId, onMap }: Props & { mapId:
     moving.current = null;
     keys.current.clear();
     setField(spawn);
+    setRound((value) => value + 1);
     pending.current = null;
     setFlight(false);
     setHits([]);
@@ -245,6 +247,7 @@ function Practice({ user, equipped, xp, onExit, mapId, onMap }: Props & { mapId:
         style={{ width: "min(100vw, 177.77778dvh)", height: "min(100dvh, 56.25vw)" }}
       >
         <TerrainCanvas
+          key={round}
           state={state}
           layer={layer}
           effects={effects}

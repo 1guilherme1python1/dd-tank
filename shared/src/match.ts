@@ -133,6 +133,7 @@ export type MatchWinner =
 
 /** Estado público de um personagem na partida. */
 export interface MatchPlayerState {
+  monster?: import("./pve.js").MonsterId;
   level?: number;
   playerId: string;
   nickname: string;

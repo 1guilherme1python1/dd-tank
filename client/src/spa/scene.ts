@@ -1,5 +1,5 @@
 import * as T from "three";
-import { pirateRenderer } from "../lib/pirate";
+import { createCharacter } from "./character";
 import type { AvatarId, EquippedLoadout } from "@ddtank/shared";
 
 const tau = Math.PI * 2;
@@ -284,30 +284,8 @@ export function createGarden(scene: T.Scene, id: AvatarId, gear: EquippedLoadout
   garden.clear();
   staticParts.clear();
 
-  // Mesmo desenho vetorial da mochila e do combate, com os pés na origem
-  // do plano vertical. O teste de profundidade oculta o corpo sob a água.
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 512;
-  const ctx = canvas.getContext("2d")!;
-  const art = pirateRenderer(ctx, id, gear);
-  const texture = new T.CanvasTexture(canvas);
-  texture.colorSpace = T.SRGBColorSpace;
-  texture.minFilter = T.LinearFilter;
-  texture.generateMipmaps = false;
-  const plane = new T.PlaneGeometry(2.72, 2.72);
-  plane.translate(0, 2.72 * (472 / 512 - 0.5), 0);
-  const hero = new T.Mesh(
-    plane,
-    new T.MeshBasicMaterial({
-      map: texture,
-      transparent: true,
-      alphaTest: 0.012,
-      depthWrite: false,
-      fog: false,
-    }),
-  );
-  scene.add(hero);
-  let lastDraw = -1;
+  const character = createCharacter(id, gear);
+  scene.add(character.root);
   const shadow = mesh(
     scene,
     new T.PlaneGeometry(1.55, 1.12),
@@ -362,8 +340,6 @@ export function createGarden(scene: T.Scene, id: AvatarId, gear: EquippedLoadout
       x: number,
       z: number,
       facing: number,
-      yaw: number,
-      elevation: number,
       walk: number,
       sit: number,
       jump: number,
@@ -375,27 +351,9 @@ export function createGarden(scene: T.Scene, id: AvatarId, gear: EquippedLoadout
       step += (travel * tau) / 1.15;
       const radius = Math.hypot(x, z);
       const rim = 1 - T.MathUtils.smoothstep(Math.abs(radius - 6), 0.21, 0.37);
-      hero.position.set(x, 0.016 + 0.087 * rim - 0.54 * depth + jump, z);
-      // Inclinação parcial preserva a silhueta ao olhar de cima.
-      hero.rotation.set(-Math.max(0, elevation - 0.28) * 0.82, yaw, 0, "YXZ");
-
-      if (t - lastDraw >= 1 / 40) {
-        lastDraw = t;
-        ctx.resetTransform();
-        ctx.clearRect(0, 0, 512, 512);
-        ctx.translate(256, 472);
-        ctx.scale(2, 2);
-        ctx.translate(-184, -304);
-        art.draw(t * 1000, {
-          view: facing - yaw,
-          walk,
-          step,
-          rest: sit,
-          wave,
-          leap: jump,
-        });
-        texture.needsUpdate = true;
-      }
+      character.root.position.set(x, 0.016 + 0.087 * rim - 0.54 * depth + jump, z);
+      character.root.rotation.y = facing;
+      character.update(t, step, walk, sit, jump, wave);
       shadow.position.set(x, 0.012 + 0.094 * rim, z);
       shadow.visible = depth < 0.13;
       rings.forEach((r, i) => {
@@ -421,7 +379,7 @@ export function createGarden(scene: T.Scene, id: AvatarId, gear: EquippedLoadout
     },
     dispose() {
       lightMap.dispose();
-      texture.dispose();
+      character.dispose();
       const materials = new Set<T.Material>(),
         geometries = new Set<T.BufferGeometry>();
       scene.traverse((m) => {

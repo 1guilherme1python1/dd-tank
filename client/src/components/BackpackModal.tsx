@@ -1,9 +1,21 @@
-import { CATEGORY_TABS, matchesCategory, RARITY_BORDER, RARITY_TEXT, type CategoryFilter } from "../lib/equipmentDisplay";
+import {
+  CATEGORY_TABS,
+  matchesCategory,
+  RARITY_BORDER,
+  RARITY_TEXT,
+  type CategoryFilter,
+} from "../lib/equipmentDisplay";
 import EmptySlotIcon from "./EmptySlotIcon";
 import { ExperienceBar } from "./Level";
 import { useEffect, useMemo, useState } from "react";
 import {
   BACKPACK_GRID_SLOTS,
+  MATERIAL_NAMES,
+  MATERIALS,
+  RECYCLE,
+  boosted,
+  previewGear,
+  GLOW,
   combatBonuses,
   computeCharacterStats,
   CRITICAL_BONUS,
@@ -17,6 +29,8 @@ import {
   ITEM_IDS,
   LEFT_EQUIPMENT_SLOTS,
   RARITY_LABEL,
+  levelProgress,
+  requiredLevel,
   RIGHT_EQUIPMENT_SLOTS,
   TACTICAL_ITEM_IDS,
   isCombatItem,
@@ -58,7 +72,7 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
   const [mainTab, setMainTab] = useState<MainTab>("equipment");
   const [filter, setFilter] = useState<CategoryFilter>("all");
   const [combatFilter, setCombatFilter] = useState<CombatFilter>("all");
-  const [selectedId, setSelectedId] = useState<EquipmentId | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedSkillId, setSelectedSkillId] = useState<ItemId>("attack_plus_2");
 
   useEffect(() => {
@@ -69,7 +83,7 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
       .then((res) => {
         if (!alive) return;
         setData(res);
-        setSelectedId((prev) => prev ?? res.inventory[0] ?? null);
+        setSelectedId((prev) => prev ?? res.forge.copies[0]?.uid ?? null);
       })
       .catch((err: unknown) => {
         if (!alive) return;
@@ -86,17 +100,17 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  async function applyEquip(slot: EquipmentSlot, itemId: EquipmentId | null) {
-    if (busySlot || opening) return;
+  async function applyEquip(slot: EquipmentSlot, itemId: EquipmentId | null, uid?: string) {
+    if (busySlot || opening || (itemId && requiredLevel(itemId) > playerLevel)) return;
     setNotice("");
     setBusySlot(slot);
     setError(null);
     try {
-      const res = await authApi.equipItem(account.token, { slot, itemId });
+      const res = await authApi.equipItem(account.token, { slot, itemId, uid });
       setData(res);
       const removed = data?.equipped[slot];
       if (itemId === null && removed) {
-        setSelectedId(removed);
+        setSelectedId(data?.forge.worn[slot] ?? null);
         setNotice(EQUIPMENT_CATALOG[removed].name + " voltou à mochila");
       }
       onEquippedChanged?.(res.equipped);
@@ -110,25 +124,48 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
   const equipped = data?.equipped ?? {};
 
   const bonuses = data && combatBonuses(data.stats);
-  const equippedIds = useMemo(() => new Set(Object.values(equipped).filter(Boolean)), [equipped]);
-  const filteredInventory = useMemo(() => {
-    if (!data) return [];
-    return data.inventory.filter((id) => matchesCategory(EQUIPMENT_CATALOG[id], filter));
-  }, [data, filter]);
-
-  const selectedItem = selectedId ? EQUIPMENT_CATALOG[selectedId] : null;
-  const selectedIsEquipped = selectedItem ? equipped[selectedItem.slot] === selectedItem.id : false;
-
+  const copies = data?.forge.copies ?? [];
+  const selected = copies.find((c) => c.uid === selectedId);
+  const base = selected && EQUIPMENT_CATALOG[selected.itemId];
+  const selectedItem = base && selected ? { ...base, stats: boosted(base.stats, selected.level) } : null;
+  const playerLevel = levelProgress(data?.experience).level;
+  const needed = selectedItem ? requiredLevel(selectedItem.id) : 1;
+  const locked = needed > playerLevel;
+  const selectedIsEquipped = !!selectedItem && data?.forge.worn[selectedItem.slot] === selectedId;
   const swap =
-    selectedItem && data && !selectedIsEquipped && equipped[selectedItem.slot]
-      ? computeCharacterStats({ ...equipped, [selectedItem.slot]: selectedItem.id })
+    selectedItem && selected && !selectedIsEquipped && equipped[selectedItem.slot]
+      ? computeCharacterStats(previewGear(equipped, selectedItem.slot, selected))
       : null;
-
-  const gridCells = Array.from({ length: Math.max(BACKPACK_GRID_SLOTS, filteredInventory.length) }, (_, idx) => {
-    const id = filteredInventory[idx] ?? null;
-    return id ? EQUIPMENT_CATALOG[id] : null;
-  });
-
+  const filtered = copies.filter((c) => matchesCategory(EQUIPMENT_CATALOG[c.itemId], filter));
+  const gridCells = Array.from({ length: Math.max(BACKPACK_GRID_SLOTS, filtered.length) }, (_, i) => filtered[i]);
+  async function recycle() {
+    if (
+      !selected ||
+      !selectedItem ||
+      busySlot ||
+      opening ||
+      !window.confirm(
+        "Reciclar esta cópia +0 de " +
+          selectedItem.name +
+          "? A peça será consumida e você receberá 150 moedas, 2 pedras II, 1 pedra III e um material aleatório.",
+      )
+    )
+      return;
+    setBusySlot(selectedItem.slot);
+    try {
+      const res = await authApi.recycle(account.token, selected.uid);
+      setData(res);
+      setSelectedId(res.forge.copies.find((c) => c.itemId === selected.itemId)?.uid ?? null);
+      const extra = MATERIALS.find(
+        (m) => (res.forge.materials[m] ?? 0) > (data?.forge.materials[m] ?? 0) + (RECYCLE.materials[m] ?? 0),
+      );
+      setNotice("Reciclado! +150 moedas, 2 pedras II, 1 pedra III" + (extra ? " e " + MATERIAL_NAMES[extra] : ""));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusySlot(null);
+    }
+  }
   const filteredCombatSkills = useMemo((): readonly ItemId[] => {
     if (combatFilter === "skills") return COMBAT_ITEM_IDS;
     if (combatFilter === "tactical") return TACTICAL_ITEM_IDS;
@@ -147,7 +184,7 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
   function renderEquipSlot(slot: EquipmentSlot) {
     const itemId = equipped[slot];
     const item = itemId ? EQUIPMENT_CATALOG[itemId] : null;
-    const isSelected = item !== null && selectedId === item.id;
+    const isSelected = item !== null && selectedId === data?.forge.worn[slot];
 
     return (
       <button
@@ -169,7 +206,10 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
       >
         {item ? (
           <span className="-mt-1 drop-shadow-[0_2px_2px_#130817]">
-            <EquipmentThumb item={item} size={44} />
+            <EquipmentThumb item={item} size={44} level={equipped.levels?.[slot]} />
+            {equipped.levels?.[slot] && (
+              <b className="absolute top-0 left-0 bg-black/80 text-xs text-amber-200">+{equipped.levels[slot]}</b>
+            )}
           </span>
         ) : (
           <EmptySlotIcon slot={slot} />
@@ -204,7 +244,7 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
               <Plaque className="text-lg">🎒 Mochila</Plaque>
               {data && (
                 <span className="rounded-full border border-amber-400/70 bg-[#24140b]/90 px-3 py-1 text-xs font-black uppercase tracking-wider text-amber-300">
-                  Força de Combate: {data.stats.power}
+                  Força de combate: {data.stats.power} · {data.forge.gold.toLocaleString("pt-BR")} moedas
                 </span>
               )}
             </div>
@@ -349,9 +389,9 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
                         count={data.chests.length}
                         disabled={!!busySlot}
                         onBusy={setOpening}
-                        onReward={({ itemId, backpack }) => {
+                        onReward={({ bundle, backpack }) => {
                           setData(backpack);
-                          setSelectedId(itemId);
+                          setNotice("+" + bundle.gold + " moedas · Pedras guardadas no Ferreiro");
                           setFilter("all");
                         }}
                       />
@@ -361,8 +401,8 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
                         <strong className="text-xl">Mochila vazia</strong>
                         <p className="text-sm">
                           {data.chests.length
-                            ? "Abra seu baú para receber o primeiro equipamento."
-                            : "Termine uma partida para ganhar um baú."}
+                            ? "Abra o baú para ganhar moedas e pedras."
+                            : "Compre equipamentos na loja com as moedas das partidas."}
                         </p>
                       </div>
                     ) : (
@@ -388,8 +428,9 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
                         </div>
 
                         {/* Grade de slots da mochila (6 colunas) */}
-                        <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-                          {gridCells.map((item, index) => {
+                        <div className="grid max-h-[264px] overflow-y-auto p-1 grid-cols-4 gap-2 sm:grid-cols-6">
+                          {gridCells.map((copy, index) => {
+                            const item = copy && EQUIPMENT_CATALOG[copy.itemId];
                             if (!item) {
                               return (
                                 <div
@@ -399,23 +440,33 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
                                 />
                               );
                             }
-                            const isEquipped = equippedIds.has(item.id);
-                            const isSelected = selectedId === item.id;
+                            const isEquipped = data.forge.worn[item.slot] === copy.uid;
+                            const isSelected = selectedId === copy.uid;
                             return (
                               <button
-                                key={item.id}
+                                key={copy.uid}
                                 type="button"
-                                onClick={() => setSelectedId(item.id)}
-                                onDoubleClick={() => void applyEquip(item.slot, isEquipped ? null : item.id)}
-                                title={`${item.name} — clique duplo para ${isEquipped ? "desequipar" : "equipar"}`}
+                                onClick={() => setSelectedId(copy.uid)}
+                                onDoubleClick={() => void applyEquip(item.slot, isEquipped ? null : item.id, copy.uid)}
+                                title={
+                                  requiredLevel(item.id) > playerLevel
+                                    ? "Exige Nv. " + requiredLevel(item.id)
+                                    : `${item.name} · ${RARITY_LABEL[item.rarity]} — clique duplo para ${isEquipped ? "desequipar" : "equipar"}`
+                                }
                                 className={`relative flex h-[58px] items-center justify-center overflow-hidden rounded-lg border-2 transition ${
                                   RARITY_BORDER[item.rarity]
                                 } ${isSelected ? "scale-[1.03] ring-2 ring-amber-300" : "hover:border-amber-200"}`}
                               >
-                                <EquipmentThumb item={item} size={46} />
-                                {(data.quantities[item.id] ?? 0) > 1 && (
-                                  <span className="absolute bottom-1 right-1 rounded bg-black/80 px-1 text-xs">
-                                    ×{data.quantities[item.id]}
+                                <EquipmentThumb item={item} size={46} level={copy.level} />
+                                <span
+                                  className="absolute bottom-0 left-1 rounded bg-black/75 px-1 text-xs font-black"
+                                  style={{ color: GLOW[copy.level] || "#ffdf98" }}
+                                >
+                                  +{copy.level}
+                                </span>
+                                {requiredLevel(item.id) > playerLevel && (
+                                  <span className="absolute right-1 top-1 rounded bg-black/80 px-1 text-[10px] text-orange-300">
+                                    Nv. {requiredLevel(item.id)}
                                   </span>
                                 )}
                                 {isEquipped && (
@@ -441,10 +492,11 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
                                 <div className="min-w-0">
                                   <div className="flex flex-wrap items-center gap-2">
                                     <span className={`text-sm font-black ${RARITY_TEXT[selectedItem.rarity]}`}>
-                                      {selectedItem.name}
+                                      {selectedItem.name} +{selected?.level}
                                     </span>
                                     <span className="rounded bg-[#3b2314] px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-200">
                                       {EQUIPMENT_SLOT_LABEL[selectedItem.slot]} · {RARITY_LABEL[selectedItem.rarity]}
+                                      {selectedItem.family && " · Nv. " + needed}
                                     </span>
                                   </div>
                                   <p className="mt-0.5 text-xs text-amber-100/80">{selectedItem.description}</p>
@@ -469,7 +521,7 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
                                     <div className="mt-1 text-xs text-amber-100">
                                       Ao trocar
                                       {(["attack", "defense", "agility", "luck", "hp"] as const).map((key, i) => {
-                                        const delta = swap[key] - data.stats[key];
+                                        const delta = Math.round((swap[key] - data.stats[key]) * 100) / 100;
                                         return (
                                           delta !== 0 && (
                                             <span
@@ -488,20 +540,34 @@ export default function BackpackModal({ account, onClose, onEquippedChanged }: P
                               </div>
 
                               <div className="flex shrink-0 items-center gap-2">
+                                {selected &&
+                                  !selected.level &&
+                                  !selectedIsEquipped &&
+                                  (data.quantities[selected.itemId] ?? 0) > 1 && (
+                                    <GameButton tone="ruby" small disabled={opening || !!busySlot} onClick={recycle}>
+                                      Reciclar
+                                    </GameButton>
+                                  )}
                                 <GameButton
                                   tone={selectedIsEquipped ? "royal" : "gold"}
                                   small
-                                  disabled={opening || busySlot !== null}
+                                  disabled={locked || opening || busySlot !== null}
                                   onClick={(event) => {
                                     if (event.detail > 1) return;
-                                    void applyEquip(selectedItem.slot, selectedIsEquipped ? null : selectedItem.id);
+                                    void applyEquip(
+                                      selectedItem.slot,
+                                      selectedIsEquipped ? null : selectedItem.id,
+                                      selected?.uid,
+                                    );
                                   }}
                                 >
-                                  {busySlot === selectedItem.slot
-                                    ? "Salvando..."
-                                    : selectedIsEquipped
-                                      ? "Desequipar"
-                                      : "Equipar"}
+                                  {locked
+                                    ? "Exige Nv. " + needed
+                                    : busySlot === selectedItem.slot
+                                      ? "Salvando..."
+                                      : selectedIsEquipped
+                                        ? "Desequipar"
+                                        : "Equipar"}
                                 </GameButton>
                               </div>
                             </div>

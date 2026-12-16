@@ -12,6 +12,8 @@ import PixelPortrait from "./PixelPortrait";
 import ProfileRankingModal from "./ProfileRankingModal";
 import SoundControl from "./SoundControl";
 
+const Expedition = lazy(() => import("./Expedition"));
+const Forge = lazy(()=>import("./Forge"));
 const Spa = lazy(() => import("./Spa"));
 
 interface Props {
@@ -30,7 +32,6 @@ interface Props {
 /** Prédios decorativos da arte (posição em % da imagem). Ainda não são clicáveis. */
 const DECOR = [
   { name: "Capela", left: 15, top: 40 },
-  { name: "Ferreiro", left: 33, top: 17 },
   { name: "Escola", left: 82, top: 50 },
 ];
 
@@ -54,7 +55,9 @@ export default function PlazaScreen({
 }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [forge,setForge]=useState(false);
   const [spa, setSpa] = useState(false);
+  const [pve, setPve] = useState(false);
   const [training, setTraining] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -100,6 +103,12 @@ export default function PlazaScreen({
   async function logout() {
     if (token) await authApi.logout(token).catch(() => undefined);
     onLogout();
+  }
+
+  if (pve && account) {
+    return <Suspense fallback={<div className="plaza-stage grid place-items-center text-amber-100">Preparando a expedição…</div>}>
+      <Expedition token={account.token} onExit={() => {setPve(false); setRefreshKey(k=>k+1)}} />
+    </Suspense>;
   }
 
   if (spa && account) {
@@ -186,6 +195,13 @@ export default function PlazaScreen({
         </GameButton>
       )}
 
+      {account && (
+        <GameButton tone="ruby" disabled={restoring||busy} className="absolute right-[max(16%,calc(50%-max(30vw,53.33vh)))] top-[68%] translate-x-1/2 flex items-center gap-2 max-sm:top-[77%]" onClick={()=>setPve(true)}>
+          <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="#692814" stroke="#ffd164" strokeWidth="2"/><path d="M25 6L19 19 7 26 13 13Z" fill="#ffdf75"/><path d="M25 6L16 16 13 13Z" fill="white"/><circle cx="16" cy="16" r="2" fill="#cd3e26"/></svg>
+          PvE Solo
+        </GameButton>
+      )}
+
       {/* Barra superior (fixa na janela): identidade, placar e ações da conta */}
       {account && (
         <div className="absolute left-4 top-4 flex flex-wrap items-center gap-2">
@@ -234,8 +250,10 @@ export default function PlazaScreen({
         />
       )}
 
+      {account && <GameButton className="absolute left-[33%] top-[17%] -translate-x-1/2 -translate-y-1/2 max-sm:top-[23%]" onClick={()=>setForge(true)}>Ferreiro</GameButton>}
+      {forge&&account&&<Suspense fallback={<div className="fixed inset-0 z-50 grid place-items-center bg-black/75 text-amber-100">Preparando a forja…</div>}><Forge token={account.token} onGear={setGear} onClose={()=>setForge(false)}/></Suspense>}
       {shopOpen && account && (
-        <ShopModal avatarId={account.user.avatarId} equipped={gear} onClose={() => setShopOpen(false)} />
+        <ShopModal token={account.token} avatarId={account.user.avatarId} equipped={gear} onClose={() => setShopOpen(false)} />
       )}
 
       {profileOpen && account && (

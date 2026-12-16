@@ -57,7 +57,7 @@ export default function AvatarPicker({ value, onChange, disabled = false }: Prop
           </label>
         </div>
       </fieldset>
-      <p className="text-center text-xs text-[#603417]">Termine partidas para ganhar baús com equipamentos.</p>
+      <p className="text-center text-xs text-[#603417]">Ganhe moedas e pedras nas partidas. Compre equipamentos na loja.</p>
     </div>
   );
 }

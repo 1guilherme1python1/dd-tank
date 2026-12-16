@@ -42,10 +42,25 @@ export function clampAimAngle(angle: number): number {
 }
 
 export interface ShotBody {
+  monster?: import("./pve.js").MonsterId;
   playerId: string;
   x: number;
   y: number;
   alive: boolean;
+}
+
+// Centro do corpo acima dos pés. Asas e enfeites ficam fora da área de acerto.
+const monsterBodies = {
+  bud: { height: 24, radius: 24 },
+  ember: { height: 32, radius: 21 },
+  frost: { height: 32, radius: 21 },
+  kraken: { height: 42, radius: 38 },
+};
+
+function bodyDistance(p: ShotBody, x: number, y: number, shooterId: string) {
+  const body = p.monster && p.playerId !== shooterId ? monsterBodies[p.monster] : undefined;
+  if (!body) return Math.hypot(x - p.x, y - p.y) - PLAYER_RADIUS;
+  return Math.hypot(x - p.x, y - (p.y + PLAYER_RADIUS - body.height)) - body.radius;
 }
 
 export interface ShotInput {
@@ -102,7 +117,7 @@ export function simulateShot(input: ShotInput): ShotResult {
     for (const p of players) {
       if (!p.alive) continue;
       if (p.playerId === shooter.playerId && t < SELF_COLLISION_GRACE_SECONDS) continue;
-      if (Math.hypot(x - p.x, y - p.y) <= PLAYER_RADIUS + PROJECTILE_RADIUS) {
+      if (bodyDistance(p, x, y, shooter.playerId) <= PROJECTILE_RADIUS) {
         impact = { type: "PLAYER", x, y };
         break;
       }
@@ -140,6 +155,7 @@ export function findTeleportSpot(mask: Uint8Array, impact: { x: number; y: numbe
 }
 
 export interface BlastBody {
+  monster?: import("./pve.js").MonsterId;
   playerId: string;
   team: "RED" | "BLUE" | null;
   x: number;
@@ -167,7 +183,7 @@ export function calculateBlastDamages(
   const hits: BlastHit[] = [];
   for (const p of players) {
     if (!p.alive) continue;
-    const distance = Math.max(0, Math.hypot(p.x - impact.x, p.y - impact.y) - PLAYER_RADIUS);
+    const distance = Math.max(0, bodyDistance(p, impact.x, impact.y, shooter.playerId));
     if (distance > damageRadius) continue;
 
     const isSelf = p.playerId === shooter.playerId;

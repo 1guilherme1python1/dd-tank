@@ -10,6 +10,9 @@ import {
   CRATER_MIN_RADIUS,
   DEFAULT_AIM_ANGLE,
   combatBonuses,
+  MONSTERS,
+  pveDamage,
+  pveComboMultiplier,
   levelProgress,
   computeCharacterStats,
   CRITICAL_BONUS,
@@ -164,6 +167,7 @@ interface RawStats {
 }
 
 interface ActiveMatch {
+  solo: boolean;
   mapId: MapId;
   mode: GameMode;
   /** Máscara do terreno no servidor (fonte de verdade). Nunca sai do servidor. */
@@ -269,6 +273,7 @@ export class MatchManager {
     const spawnById = new Map(spawns.map((s) => [s.playerId, s]));
     const players: MatchPlayerState[] = room.players.map((p) => {
       const stats = computeCharacterStats(p.equipped ?? {});
+      const hp = p.monster ? MONSTERS[p.monster].hp : stats.hp;
       const energy = MAX_MOVE_ENERGY + combatBonuses(stats).extraEnergy;
       const spawn = spawnById.get(p.id);
       if (!spawn) throw new Error(`Spawn não definido para ${p.nickname}.`);
@@ -276,6 +281,7 @@ export class MatchManager {
       const bounds = getAimAngleBounds(spawn.facing, slopeAngle);
       return {
         playerId: p.id,
+        ...(p.monster ? { monster: p.monster } : {}),
         nickname: p.nickname,
         level: levelProgress(p.experience).level,
         avatarId: p.avatarId,
@@ -287,8 +293,8 @@ export class MatchManager {
         facing: spawn.facing,
         aimAngle: clampAimToBounds(DEFAULT_AIM_ANGLE, bounds),
         slopeAngle,
-        hp: stats.hp,
-        maxHp: stats.hp,
+        hp,
+        maxHp: hp,
         alive: true,
         color: spawn.color,
         moveEnergy: energy,
@@ -324,6 +330,7 @@ export class MatchManager {
     );
 
     this.active = {
+      solo: players.some((p) => p.monster),
       mapId: room.config.mapId,
       mode: room.config.mode,
       mask,
@@ -511,11 +518,15 @@ export class MatchManager {
       shooter.powerCharges = Math.min(POWER_MAX_CHARGES, shooter.powerCharges + 1);
     }
     // Habilidades de combate (Power, tiros múltiplos, compensação) se combinam com o medalhão por multiplicação.
-    const multiplier = combatDamageMultiplier(combat) * (isPowerShot ? POWER_DAMAGE_MULTIPLIER : 1);
+    const combo = a.solo ? pveComboMultiplier(combat) : combatDamageMultiplier(combat);
+    const multiplier = combo * (isPowerShot ? POWER_DAMAGE_MULTIPLIER : 1);
     // Um único sorteio por ação, compartilhado por todos os projéteis.
-    const bonus = combatBonuses(computeCharacterStats(shooter.equipped ?? {}));
-    const critical = !teleport && !isIceShot && bonus.criticalPercent > 0 && this.random() * 100 < bonus.criticalPercent;
-    const offense = (1 + bonus.attackPercent / 100) * (critical ? 1 + CRITICAL_BONUS : 1);
+    const stats = computeCharacterStats(shooter.equipped ?? {});
+    const bonus = combatBonuses(stats);
+    const monster = shooter.monster && MONSTERS[shooter.monster];
+    const chance = monster ? monster.criticalPercent : bonus.criticalPercent;
+    const critical = !teleport && !isIceShot && chance > 0 && this.random() * 100 < chance;
+    const offense = (a.solo ? 1 : 1 + bonus.attackPercent / 100) * (critical ? 1 + CRITICAL_BONUS : 1);
     // Delay do turno: o tiro base e o Power do medalhão. Os itens já cobraram o delay ao ativar.
     a.actionDelay = DELAY_COSTS.baseShot + (isPowerShot ? DELAY_COSTS.powerShot : 0);
     for (const id of armedNow) a.itemDelay += ITEM_DELAY_COSTS[id];
@@ -537,6 +548,7 @@ export class MatchManager {
           power,
           multiplier,
           offense,
+          attack: monster ? monster.attack : stats.attack,
           isPowerShot,
           angleOffset,
         });
@@ -588,6 +600,7 @@ export class MatchManager {
       power: number;
       multiplier: number;
       offense: number;
+      attack: number;
       isPowerShot: boolean;
       /** Desvio em graus em relação à mira (Tridente). 0 para o tiro normal. */
       angleOffset: number;
@@ -597,7 +610,7 @@ export class MatchManager {
     const sim = simulateShot({
       mask: a.mask,
       shooter: { playerId: shooter.playerId, x: shooter.x, y: shooter.y, facing: shooter.facing },
-      players: a.players.map((p) => ({ playerId: p.playerId, x: p.x, y: p.y, alive: p.alive })),
+      players: a.players,
       angle: shooter.aimAngle + angleOffset,
       power,
       wind: a.wind,
@@ -656,9 +669,18 @@ export class MatchManager {
         const target = this.playerById(hit.playerId);
         if (!target) continue;
         const enemy = this.isEnemy(shooter, target, a.mode);
-        const defense = combatBonuses(computeCharacterStats(target.equipped ?? {})).defensePercent;
-        const factor = enemy ? options.offense * (1 - defense / 100) : 1;
-        const amount = scaleDamage(hit.amount, multiplier * factor);
+        let amount: number;
+        if (a.solo) {
+          const defense = target.monster
+            ? MONSTERS[target.monster].defense
+            : computeCharacterStats(target.equipped ?? {}).defense;
+          const damage = pveDamage(options.attack, defense, hit.amount, multiplier * (enemy ? options.offense : 1));
+          amount = Math.min(target.hp, damage);
+        } else {
+          const defense = combatBonuses(computeCharacterStats(target.equipped ?? {})).defensePercent;
+          const factor = enemy ? options.offense * (1 - defense / 100) : 1;
+          amount = scaleDamage(hit.amount, multiplier * factor);
+        }
         target.hp = Math.max(0, target.hp - amount);
         if (target.hp === 0) target.alive = false;
         if (amount > 0) {
@@ -937,7 +959,8 @@ export class MatchManager {
     // Quem acabou de agir paga o delay do turno: ação, itens usados e a parcela de movimento.
     if (previous && previous.alive) {
       const moveDelay = Math.min(DELAY_COSTS.moveMax, Math.round(a.moveSpent / 10) * DELAY_COSTS.movePer10Energy);
-      previous.delay += a.actionDelay + a.itemDelay + moveDelay;
+      // Rodadas do PvE: cada participante vivo age uma vez, mesmo contra dois rivais.
+      previous.delay += a.solo ? DELAY_COSTS.baseShot : a.actionDelay + a.itemDelay + moveDelay;
     }
     a.actionDelay = 0;
     a.itemDelay = 0;

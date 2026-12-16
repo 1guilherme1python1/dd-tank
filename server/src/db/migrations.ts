@@ -70,6 +70,8 @@ export const MIGRATION_STATEMENTS: readonly string[] = [
     PRIMARY KEY (user_id,match_id),
     FOREIGN KEY (match_id,user_id) REFERENCES match_participants(match_id,user_id) ON DELETE CASCADE
   )`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS forge_json JSONB`,
+  `ALTER TABLE match_chests ADD COLUMN IF NOT EXISTS forge_reward JSONB`,
   `CREATE INDEX IF NOT EXISTS match_chests_pending ON match_chests(user_id) WHERE reward_id IS NULL`,
   `CREATE INDEX IF NOT EXISTS match_participants_match_id_idx ON match_participants (match_id)`,
   `CREATE INDEX IF NOT EXISTS match_participants_user_id_idx ON match_participants (user_id)`,

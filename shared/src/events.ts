@@ -20,6 +20,7 @@ import type {
  */
 export const SOCKET_EVENTS = {
   // Handshake / utilidades
+  PVE_RESULT: "pve:result",
   SERVER_HELLO: "server:hello",
   CLIENT_PING: "client:ping",
 
@@ -128,6 +129,7 @@ export interface PingResponse {
 
 /** Eventos emitidos pelo servidor para o cliente. */
 export interface ServerToClientEvents {
+  [SOCKET_EVENTS.PVE_RESULT]: (result: import("./pve.js").ExpeditionResult) => void;
   [SOCKET_EVENTS.SERVER_HELLO]: (payload: ServerHelloPayload) => void;
   [SOCKET_EVENTS.ROOM_STATE]: (state: RoomState) => void;
   [SOCKET_EVENTS.ROOM_KICKED]: (payload: KickedPayload) => void;
